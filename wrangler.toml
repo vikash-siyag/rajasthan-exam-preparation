@@ -1,0 +1,9 @@
+name = "rajasthan-exam-preparation-api"
+main = "worker/index.js"
+compatibility_date = "2026-11-29"
+
+# After creating D1, add its real database_id:
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "rajasthan-exam-preparation"
+# database_id = "REPLACE_WITH_REAL_D1_DATABASE_ID"
