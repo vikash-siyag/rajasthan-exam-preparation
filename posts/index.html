@@ -1,0 +1,59 @@
+
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#741b36">
+<title>Latest Rajasthan Exam Updates | Rajasthan Exam Preparation</title>
+<meta name="description" content="Rajasthan RPSC, RSSB, REET और अन्य प्रतियोगी परीक्षाओं के latest articles, notes और exam updates पढ़ें।">
+<link rel="canonical" href="https://rajasthan-exam-preparation.pages.dev/posts/">
+<link rel="stylesheet" href="/assets/styles.css">
+<style>
+.blog-wrap{max-width:1050px;margin:45px auto;padding:0 18px}
+.blog-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin-top:25px}
+.blog-card{padding:22px;border:1px solid #eee6e3;border-radius:12px;background:#fff}
+.blog-card h2{font-size:20px;margin:10px 0}
+.blog-card p{color:#786f73;font-size:14px;line-height:1.8}
+.blog-card a{color:#741b36;font-weight:700;text-decoration:none}
+.blog-meta{font-size:12px;color:#786f73}
+@media(max-width:650px){.blog-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="topline">राजस्थान की प्रतियोगी परीक्षाओं की तैयारी</div>
+<header class="header">
+<a class="logo" href="/"><span>RE</span><b>Rajasthan Exam<small>PREPARATION PORTAL</small></b></a>
+<nav><a href="/">Home</a><a href="/posts/">Latest Posts</a></nav>
+</header>
+<main class="blog-wrap">
+<div class="heading">
+<label>LATEST ARTICLES</label>
+<h1>Latest Rajasthan Exam Updates</h1>
+<p>राजस्थान की प्रतियोगी परीक्षाओं के लिए नवीनतम जानकारी और अध्ययन सामग्री।</p>
+</div>
+<div id="posts" class="blog-grid">Loading articles...</div>
+</main>
+<footer><p>© Rajasthan Exam Preparation</p></footer>
+<script>
+const API="https://rajasthan-exam-preparation-api.vsiyag2.workers.dev";
+const box=document.getElementById("posts");
+function safe(value){return String(value||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function loadPosts(){
+ try{
+  const res=await fetch(API+"/api/public/posts?limit=50");
+  const data=await res.json();
+  if(!data.ok||!data.posts.length){box.textContent="अभी कोई नई पोस्ट प्रकाशित नहीं हुई है।";return;}
+  box.innerHTML=data.posts.map(p=>`
+   <article class="blog-card">
+    <div class="blog-meta">${safe(p.category_name||"Rajasthan Exams")}</div>
+    <h2>${safe(p.title)}</h2>
+    <p>${safe(p.excerpt||"इस विषय की पूरी जानकारी पढ़ें।")}</p>
+    <a href="/post/?slug=${encodeURIComponent(p.slug)}">पूरी पोस्ट पढ़ें →</a>
+   </article>`).join("");
+ }catch(e){box.textContent="Posts लोड नहीं हो पाईं। कृपया कुछ देर बाद कोशिश करें।";}
+}
+loadPosts();
+</script>
+</body>
+</html>
