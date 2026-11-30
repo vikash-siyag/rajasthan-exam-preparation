@@ -7,3 +7,8 @@
 6. Backup: `npx wrangler d1 export rajasthan-exam-db --remote --output backup.sql` (weekly).
 ## Not built yet
 R2 file uploads (enable R2 in dashboard first; materials use https links for now), rich-text editor/scheduling, SEO manager UI, certificates, referrals, Hindi/English toggle, dark mode, payment checkout UI.
+
+## Update 2 (new design + Testbook-style quiz)
+- DB: `database/migrations/002_bookmarks.sql` is ALREADY applied. Do not run again.
+- You MUST redeploy the Worker again (`npx wrangler deploy`) - new endpoints: categories, library, bookmarks, quiz picker.
+- Old `assets/styles.css` / `assets/app.js` are no longer used by the home page (kept for /posts/ and /post/).
