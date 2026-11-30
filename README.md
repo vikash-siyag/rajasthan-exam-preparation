@@ -27,3 +27,6 @@ Open `index.html` in a browser.
 
 ## Security
 This is a foundation, not a production-ready paid course platform. Authentication, admin authorization, secure file access, payment verification, rate limits, backups and privacy/legal pages must be implemented and tested before accepting users or payments. Never put API keys or tokens in frontend files or commit them to Git.
+
+## Update 30 Nov 2026
+Added: student register/login, server-scored quiz engine (/quiz/), admin Quiz Manager (/admin/quiz.html) with CSV/XLSX import, leaderboard, products/coupons/Razorpay webhook API, security headers, robots.txt, PWA, legal pages. See DEPLOY.md.

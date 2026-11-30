@@ -1,0 +1,9 @@
+# Deploy steps (Hindi/English)
+1. Upload everything in this zip to GitHub repo `vikash-siyag/rajasthan-exam-preparation` (replace existing files). Pages auto-deploys the website + `functions/`.
+2. Deploy the Worker (API) from the repo root:  `npx wrangler deploy`  (uses wrangler.toml; D1 binding already set).
+3. Database: migration `database/migrations/001_platform.sql` is ALREADY applied to rajasthan-exam-db. Do not run it again.
+4. Payments (optional, later): `npx wrangler secret put RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. In Razorpay dashboard set webhook URL `https://rajasthan-exam-preparation-api.vsiyag2.workers.dev/api/payments/webhook`, event `payment.captured`.
+5. Admin: login at /admin/ then open "Quiz Manager" (/admin/quiz.html).
+6. Backup: `npx wrangler d1 export rajasthan-exam-db --remote --output backup.sql` (weekly).
+## Not built yet
+R2 file uploads (enable R2 in dashboard first; materials use https links for now), rich-text editor/scheduling, SEO manager UI, certificates, referrals, Hindi/English toggle, dark mode, payment checkout UI.
