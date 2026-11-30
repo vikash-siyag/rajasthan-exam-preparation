@@ -1,1 +1,22 @@
-
+-- Additive migration. Safe to run once on rajasthan-exam-db. Nothing is dropped.
+CREATE TABLE IF NOT EXISTS exams (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, sort_order INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS study_materials (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'notes', exam_id INTEGER REFERENCES exams(id), description TEXT, file_url TEXT, is_free INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS attempt_answers (id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE, question_id INTEGER NOT NULL REFERENCES questions(id), selected_option TEXT, is_correct INTEGER NOT NULL DEFAULT 0, marks_awarded REAL NOT NULL DEFAULT 0, UNIQUE(attempt_id, question_id));
+CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT, action TEXT NOT NULL, entity TEXT, entity_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS login_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'pdf', quiz_id INTEGER REFERENCES quizzes(id), material_id INTEGER REFERENCES study_materials(id), price_paise INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS order_items (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL REFERENCES orders(id), product_id INTEGER NOT NULL REFERENCES products(id), price_paise INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS entitlements (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL REFERENCES users(id), product_id INTEGER NOT NULL REFERENCES products(id), order_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, product_id));
+CREATE TABLE IF NOT EXISTS coupons (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, percent_off INTEGER NOT NULL CHECK(percent_off BETWEEN 1 AND 100), max_uses INTEGER, used_count INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS doubts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL REFERENCES users(id), message TEXT NOT NULL, reply TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, title TEXT NOT NULL, body TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS idx_login_attempts ON login_attempts(key, created_at);
+CREATE INDEX IF NOT EXISTS idx_attempt_answers ON attempt_answers(attempt_id);
+CREATE INDEX IF NOT EXISTS idx_attempts_quiz ON attempts(quiz_id, score);
+CREATE INDEX IF NOT EXISTS idx_questions_text ON questions(question);
+ALTER TABLE attempts ADD COLUMN status TEXT NOT NULL DEFAULT 'in_progress';
+ALTER TABLE attempts ADD COLUMN unattempted_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN provider_order_id TEXT;
+INSERT OR IGNORE INTO exams(name,slug,sort_order) VALUES ('RPSC','rpsc',1),('RSSB / RSMSSB','rssb',2),('REET','reet',3),('Rajasthan CET','cet',4),('Rajasthan Police','police',5),('Patwari','patwari',6),('VDO','vdo',7),('LDC','ldc',8),('1st Grade','grade-1',9),('2nd Grade','grade-2',10),('3rd Grade','grade-3',11),('Rajasthan GK','rajasthan-gk',12),('Other Rajasthan Exams','other',13);
+INSERT OR IGNORE INTO categories(name,slug,sort_order) SELECT name,slug,sort_order FROM exams;
