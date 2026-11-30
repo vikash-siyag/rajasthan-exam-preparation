@@ -7,7 +7,7 @@ const CORS_HEADERS = {
   "Vary": "Origin"
 };
 
-const ITERATIONS = 310000;
+const ITERATIONS = 100000;
 const SESSION_DAYS = 7;
 
 function response(data, status = 200) {
