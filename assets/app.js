@@ -32,3 +32,4 @@ if (latestPosts) {
       latestPosts.textContent = "Posts अभी लोड नहीं हो पाईं।";
     });
 }
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
