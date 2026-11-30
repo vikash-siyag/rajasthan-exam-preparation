@@ -1,7 +1,7 @@
 (()=>{const API="https://rajasthan-exam-preparation-api.vsiyag2.workers.dev",TK="rep_student",app=document.getElementById("app");
 let tok=localStorage.getItem(TK)||"",iv=null,active=false;
 const h=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a){if(k==="on")for(const v in a.on)e.addEventListener(v,a.on[v]);else if(k==="class")e.className=a[k];else if(a[k]!==false&&a[k]!=null)e.setAttribute(k,a[k])}c.flat().forEach(x=>x!=null&&e.append(x instanceof Node?x:document.createTextNode(x)));return e};
-const api=async(p,o={})=>{const r=await fetch(API+p,{...o,headers:{"Content-Type":"application/json",...(tok?{Authorization:"Bearer "+tok}:{})}});const d=await r.json().catch(()=>({ok:false,error:"नेटवर्क समस्या"}));if(r.status===401&&tok){tok="";localStorage.removeItem(TK)}if(!d.ok)throw Object.assign(new Error(d.error||"Error"),{status:r.status});return d};
+const api=async(p,o={})=>{const r=await fetch(API+p,{...o,headers:{"Content-Type":"application/json",...(tok?{Authorization:"Bearer "+tok}:{})}});const d=await r.json().catch(()=>({ok:false,error:"नेटवर्क समस्या"}));if(r.status===401&&tok&&!d.gateway){tok="";localStorage.removeItem(TK)}if(!d.ok)throw Object.assign(new Error(d.error||"Error"),{status:r.status});return d};
 const pub=p=>fetch(API+p).then(r=>r.json());const go=x=>{location.hash="#/"+x};
 const ICON={rpsc:"🏛️",rssb:"📋",reet:"🎓",cet:"🧭",police:"🛡️",patwari:"🗺️",vdo:"🌾",ldc:"🖊️","grade-1":"1️⃣","grade-2":"2️⃣","grade-3":"3️⃣","rajasthan-gk":"🏜️",other:"📚"};
 const fmtDate=d=>d?new Date(d).toLocaleDateString("hi-IN"):"";
@@ -26,7 +26,11 @@ async function home(){shell("राजस्थान परीक्षा त�
  h("h2",{class:"sec"},"ताज़ा लेख"),...(p.posts.length?p.posts.map(post):[h("p",{class:"muted"},"नई पोस्ट जल्द प्रकाशित होंगी।")]),h("p",{},h("a",{href:"/posts/"},"सभी पोस्ट देखें →")))}catch(e){shell("राजस्थान परीक्षा तैयारी","",false,fail(e))}}
 const post=(p,i)=>h("a",{class:"row",href:"/"+encodeURIComponent(p.slug)+"/"},h("div",{class:"n"},(i||0)+1),h("div",{class:"t"},p.title,h("small",{},p.excerpt||fmtDate(p.published_at))));
 const loadRz=()=>new Promise((ok,no)=>{if(window.Razorpay)return ok();const s=document.createElement("script");s.src="https://checkout.razorpay.com/v1/checkout.js";s.onload=ok;s.onerror=()=>no(new Error("Payment script load नहीं हुआ"));document.head.append(s)});
-async function buy(pid,back){if(!tok)return needLogin(back);try{const c=prompt("Coupon code (नहीं है तो खाली छोड़ें)")||"";const o=await api("/api/payments/create-order",{method:"POST",body:JSON.stringify({product_id:pid,coupon:c||undefined})});await loadRz();new Razorpay({key:o.key_id,order_id:o.razorpay_order_id,amount:o.amount,name:"Rajasthan Exam Preparation",handler:()=>{alert("भुगतान मिल गया। एक्सेस कुछ सेकंड में सक्रिय होगा।");setTimeout(route,4000)}}).open()}catch(e){alert(e.message)}}
+async function buy(pid,back){if(!tok)return needLogin(back);try{const c=prompt("Coupon code (नहीं है तो खाली छोड़ें)")||"";const o=await api("/api/payments/create-order",{method:"POST",body:JSON.stringify({product_id:pid,coupon:c||undefined})});await loadRz();
+ const rz=new Razorpay({key:o.key_id,order_id:o.razorpay_order_id,amount:o.amount,currency:"INR",name:"Rajasthan Exam Preparation",
+  handler:async r=>{try{await api("/api/payments/verify",{method:"POST",body:JSON.stringify({razorpay_payment_id:r.razorpay_payment_id,razorpay_order_id:r.razorpay_order_id,razorpay_signature:r.razorpay_signature})});alert("भुगतान सफल! एक्सेस सक्रिय हो गया।");route()}catch(e){alert("भुगतान सत्यापन विफल: "+e.message+"\nअगर पैसा कट गया है तो कुछ मिनट बाद लाइब्रेरी देखें या संपर्क करें।")}},
+  modal:{ondismiss:()=>alert("भुगतान रद्द किया गया।")}});
+ rz.on("payment.failed",r=>alert("भुगतान विफल: "+((r.error&&r.error.description)||"कृपया फिर से कोशिश करें")));rz.open()}catch(e){alert(e.message)}}
 async function node(id){shell("लोड…","","",loading());try{const d=await getA("/api/public/tree?parent="+encodeURIComponent(id));if(!d.ok)throw new Error(d.error||"नहीं मिला");const n=d.node,P=d.paid;
  let tab="content",itab=d.quizzes.length&&!d.materials.length&&!d.posts.length?"test":"notes";const body=h("div");const has=d.quizzes.length||d.materials.length||d.posts.length;
  const tabs=(l,c,f)=>h("div",{class:"tabs2"},...l.map(([k,t])=>h("span",{class:"tb"+(c===k?" on":""),on:{click:()=>f(k)}},t)));
