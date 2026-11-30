@@ -332,6 +332,49 @@ export default {
       }
 
       // Admin Posts and Categories Authentication
+      
+      // Public published posts (no login required)
+      if (path === "/api/public/posts" && request.method === "GET") {
+        const limit = Math.min(
+          Math.max(Number(url.searchParams.get("limit") || 12), 1),
+          50
+        );
+
+        const result = await env.DB.prepare(`
+          SELECT posts.id, posts.title, posts.slug, posts.excerpt,
+                 posts.seo_title, posts.seo_description, posts.published_at,
+                 categories.name AS category_name
+          FROM posts
+          LEFT JOIN categories ON categories.id = posts.category_id
+          WHERE posts.status = 'published'
+          ORDER BY COALESCE(posts.published_at, posts.created_at) DESC
+          LIMIT ?
+        `).bind(limit).all();
+
+        return response({ ok: true, posts: result.results });
+      }
+
+      // Get one published post by slug
+      const publicPostMatch = path.match(/^\/api\/public\/posts\/([a-z0-9-]+)$/);
+
+      if (publicPostMatch && request.method === "GET") {
+        const post = await env.DB.prepare(`
+          SELECT posts.id, posts.title, posts.slug, posts.excerpt,
+                 posts.body, posts.seo_title, posts.seo_description,
+                 posts.published_at, categories.name AS category_name
+          FROM posts
+          LEFT JOIN categories ON categories.id = posts.category_id
+          WHERE posts.slug = ? AND posts.status = 'published'
+          LIMIT 1
+        `).bind(publicPostMatch[1]).first();
+
+        if (!post) {
+          return response({ ok: false, error: "Post not found" }, 404);
+        }
+
+        return response({ ok: true, post });
+      }
+
       if (
         path === "/api/admin/posts" ||
         path.startsWith("/api/admin/posts/") ||
