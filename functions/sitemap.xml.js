@@ -13,6 +13,8 @@ export async function onRequest() {
     const urls = [
       `<url><loc>${SITE}/</loc></url>`,
       `<url><loc>${SITE}/posts/</loc></url>`,
+      `<url><loc>${SITE}/quiz/</loc></url>`,
+      ...["privacy","terms","refund","disclaimer"].map(p => `<url><loc>${SITE}/legal/${p}/</loc></url>`),
       ...posts.map(post => {
         const loc = SITE + "/" + encodeURIComponent(post.slug) + "/";
         const lastmod = post.published_at

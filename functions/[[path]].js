@@ -71,7 +71,7 @@ export async function onRequest(context) {
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${canonical}">
-<link rel="stylesheet" href="/assets/styles.css">
+<link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;500;600&family=Rajdhani:wght@600;700&family=Yatra+One&display=swap" rel="stylesheet"><link rel="stylesheet" href="/assets/theme.css">
 <script type="application/ld+json">${JSON.stringify(schema).replace(/</g, "\\u003c")}</script>
 <style>
 .article-wrap{max-width:850px;margin:45px auto;padding:0 20px}
@@ -81,11 +81,7 @@ export async function onRequest(context) {
 </style>
 </head>
 <body>
-<div class="topline">Rajasthan Exam Preparation</div>
-<header class="header">
-<a class="logo" href="/"><span>RE</span><b>Rajasthan Exam<small>PREPARATION PORTAL</small></b></a>
-<nav><a href="/">Home</a><a href="/posts/">All Posts</a></nav>
-</header>
+<div class="app"><div class="hd"><div class="hd-top"><div><p class="eyebrow">Rajasthan Exam Preparation</p><p class="ttl"><a href="/" style="color:inherit;text-decoration:none">राजस्थान परीक्षा तैयारी</a></p></div><a class="pill" href="/" style="text-decoration:none">← होम</a></div></div>
 <main class="article-wrap">
 <div class="article-meta">${esc(p.category_name || "Rajasthan Exams")}</div>
 <h1>${esc(p.title)}</h1>
@@ -94,7 +90,7 @@ export async function onRequest(context) {
 <div class="article-body">${articleText}</div>
 <p><a href="/posts/">← सभी पोस्ट देखें</a></p>
 </main>
-<footer><p>© Rajasthan Exam Preparation</p></footer>
+<footer class="fl"><a href="/legal/privacy/">Privacy</a><a href="/legal/terms/">Terms</a><a href="/legal/disclaimer/">Disclaimer</a></footer></div>
 </body>
 </html>`;
 
