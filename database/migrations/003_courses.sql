@@ -1,0 +1,22 @@
+-- Already applied to rajasthan-exam-db. Do not run again.
+ALTER TABLE categories ADD COLUMN kind TEXT NOT NULL DEFAULT 'subject';
+ALTER TABLE categories ADD COLUMN image_url TEXT;
+ALTER TABLE categories ADD COLUMN description TEXT;
+ALTER TABLE categories ADD COLUMN price_paise INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE categories ADD COLUMN validity_days INTEGER NOT NULL DEFAULT 365;
+ALTER TABLE categories ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE study_materials ADD COLUMN category_id INTEGER REFERENCES categories(id);
+ALTER TABLE quizzes ADD COLUMN min_attempt_percent INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE quizzes ADD COLUMN has_skip_option INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE quizzes ADD COLUMN instructions TEXT;
+ALTER TABLE quizzes ADD COLUMN is_free INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE attempts ADD COLUMN none_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE attempts ADD COLUMN qualified INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE attempt_answers ADD COLUMN time_spent INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE products ADD COLUMN category_id INTEGER REFERENCES categories(id);
+ALTER TABLE entitlements ADD COLUMN expires_at TEXT;
+UPDATE categories SET kind='exam' WHERE slug IN (SELECT slug FROM exams);
+CREATE INDEX IF NOT EXISTS idx_categories_parent ON categories(parent_id);
+CREATE INDEX IF NOT EXISTS idx_quizzes_cat ON quizzes(category_id);
+CREATE INDEX IF NOT EXISTS idx_materials_cat ON study_materials(category_id);
+CREATE INDEX IF NOT EXISTS idx_posts_cat ON posts(category_id);
