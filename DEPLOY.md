@@ -12,3 +12,9 @@ R2 file uploads (enable R2 in dashboard first; materials use https links for now
 - DB: `database/migrations/002_bookmarks.sql` is ALREADY applied. Do not run again.
 - You MUST redeploy the Worker again (`npx wrangler deploy`) - new endpoints: categories, library, bookmarks, quiz picker.
 - Old `assets/styles.css` / `assets/app.js` are no longer used by the home page (kept for /posts/ and /post/).
+
+## Update 3 (course tree + exam-app style test engine)
+- DB: `database/migrations/003_courses.sql` is ALREADY applied. Do not run again.
+- Redeploy Worker: `npx wrangler deploy` (new endpoints: /api/public/tree, /api/public/quizzes/:id, /api/student/library, /api/admin/nodes, quiz settings).
+- Admin -> /admin/quiz.html -> "Courses" tab: build Group > Exam > Course > Subject > Chapter, set thumbnail, description, price, validity.
+- Put Tests (Quizzes tab -> Settings -> Folder), PDFs (Materials tab -> Folder) and Posts (post editor category) inside folders.
