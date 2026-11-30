@@ -1,1 +1,36 @@
-
+<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Free Online Quiz & Mock Test | Rajasthan Exam Preparation</title><meta name="description" content="Rajasthan परीक्षाओं के लिए free online quiz और mock test, टाइमर, नेगेटिव मार्किंग और विस्तृत समाधान के साथ।"><link rel="canonical" href="https://rajasthan-exam-preparation.pages.dev/quiz/"><link rel="stylesheet" href="/assets/styles.css">
+<style>.w{max-width:900px;margin:24px auto;padding:0 16px}.card{border:1px solid #ddd;border-radius:12px;padding:16px;margin:12px 0}.opt{display:block;width:100%;text-align:left;padding:12px;margin:6px 0;border:1px solid #ccc;border-radius:8px;background:#fff;font-size:16px}.opt.sel{border-color:#741b36;background:#f8e9ee}.pal{display:flex;flex-wrap:wrap;gap:6px}.pal button{width:38px;height:38px;border-radius:6px;border:1px solid #ccc;background:#fff}.pal .done{background:#cdebd3}.pal .rev{background:#ffe9a8}.pal .cur{outline:2px solid #741b36}.ok{color:#176b2c}.no{color:#b3261e}input{padding:10px;margin:4px 0;width:100%;box-sizing:border-box}#timer{position:sticky;top:0;background:#741b36;color:#fff;padding:8px 12px;border-radius:8px;font-weight:700}</style></head><body><div class="w"><p><a href="/">← Home</a></p><h1>Free Quiz & Mock Test</h1><div id="app"></div></div>
+<script>
+const API="https://rajasthan-exam-preparation-api.vsiyag2.workers.dev",K="rep_student",app=document.getElementById("app");
+let tok=sessionStorage.getItem(K)||"";
+const el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a){if(k==="on")for(const ev in a.on)e.addEventListener(ev,a.on[ev]);else if(k==="class")e.className=a[k];else e.setAttribute(k,a[k])}c.flat().forEach(x=>e.append(x instanceof Node?x:document.createTextNode(x??"")));return e};
+const api=async(p,o={})=>{const r=await fetch(API+p,{...o,headers:{"Content-Type":"application/json",...(tok?{Authorization:"Bearer "+tok}:{})}});const d=await r.json().catch(()=>({ok:false,error:"Network error"}));if(!d.ok)throw new Error(d.error||"Error");return d};
+const show=(...n)=>{app.replaceChildren(...n)};
+function auth(msg=""){const f={};const inp=(k,ph,t="text")=>(f[k]=el("input",{placeholder:ph,type:t}));
+ const err=el("p",{class:"no"},msg);
+ const login=el("button",{class:"btn",on:{click:async()=>{try{const d=await api("/api/student/login",{method:"POST",body:JSON.stringify({email:f.e.value,password:f.p.value})});tok=d.token;sessionStorage.setItem(K,tok);list()}catch(e){err.textContent=e.message}}}},"Login");
+ const reg=el("button",{class:"btn",on:{click:async()=>{try{await api("/api/student/register",{method:"POST",body:JSON.stringify({name:f.n.value,email:f.e.value,phone:f.m.value,password:f.p.value})});err.textContent="Registered! अब Login करें."}catch(e){err.textContent=e.message}}}},"Register");
+ show(el("div",{class:"card"},el("h2",{},"Login / Register"),inp("n","Name (register के लिए)"),inp("e","Email","email"),inp("m","Mobile (optional)","tel"),inp("p","Password (min 8)","password"),err,login," ",reg));}
+async function list(){if(!tok)return auth();try{const [q,h]=await Promise.all([fetch(API+"/api/public/quizzes").then(r=>r.json()),api("/api/student/history")]);
+ const s=h.summary||{};show(el("div",{class:"card"},el("b",{},"आपकी प्रगति: "),`Tests ${s.tests||0} · Avg ${s.avg_score??"-"} · Best ${s.best??"-"} · Accuracy ${s.accuracy??"-"}%`,(h.weak_subjects||[]).length?el("p",{},"Revise करें: "+h.weak_subjects.filter(x=>x.pct<60).map(x=>x.subject).join(", ")):""),
+ el("h2",{},"Available Tests"),...(q.quizzes.length?q.quizzes.map(z=>el("div",{class:"card"},el("b",{},z.title),el("p",{},`${z.question_count} प्रश्न · ${z.duration_minutes} मिनट · ${z.total_marks} अंक · Negative ${z.negative_marks}`),el("button",{class:"btn",on:{click:()=>start(z.id)}},"Start"))):[el("p",{},"टेस्ट जल्द आएँगे।")]),
+ el("h2",{},"Leaderboard"),el("div",{id:"lb",class:"card"},"…"),el("button",{on:{click:()=>{api("/api/student/logout",{method:"POST"}).catch(()=>{});tok="";sessionStorage.removeItem(K);auth()}}},"Logout"));
+ fetch(API+"/api/public/leaderboard?period=week").then(r=>r.json()).then(d=>document.getElementById("lb").replaceChildren(...(d.leaderboard.length?d.leaderboard.map((x,i)=>el("div",{},`${i+1}. ${x.name} — ${x.score} (${x.accuracy??0}%)`)):["अभी कोई स्कोर नहीं।"])))
+}catch(e){if(/Login/.test(e.message)){tok="";return auth("Session expired")}show(el("p",{class:"no"},e.message))}}
+async function start(id){try{const d=await api("/api/quiz/start",{method:"POST",body:JSON.stringify({quiz_id:id})});run(d)}catch(e){alert(e.message)}}
+function run(d){let i=0,left=d.seconds_left;const ans={},rev=new Set();let done=false;const tm=el("div",{id:"timer"}),body=el("div"),pal=el("div",{class:"pal"});
+ const fmt=s=>String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+ const submit=async()=>{if(done)return;done=true;clearInterval(iv);try{const r=await api("/api/quiz/submit",{method:"POST",body:JSON.stringify({attempt_id:d.attempt_id,answers:ans})});result(r)}catch(e){show(el("p",{class:"no"},e.message),el("button",{class:"btn",on:{click:list}},"Back"))}};
+ const iv=setInterval(()=>{left--;tm.textContent="⏱ "+fmt(Math.max(left,0));if(left<=0)submit()},1000);
+ const draw=()=>{const q=d.questions[i];tm.textContent="⏱ "+fmt(left);
+  body.replaceChildren(el("div",{class:"card"},el("b",{},`Q${i+1}/${d.questions.length} (${q.marks} अंक)`),el("p",{},q.question),...["A","B","C","D"].filter(o=>q["option_"+o.toLowerCase()]).map(o=>el("button",{class:"opt"+(ans[q.id]===o?" sel":""),on:{click:()=>{ans[q.id]=o;draw()}}},o+". "+q["option_"+o.toLowerCase()])),
+  el("button",{on:{click:()=>{delete ans[q.id];draw()}}},"Clear")," ",el("button",{on:{click:()=>{rev.has(q.id)?rev.delete(q.id):rev.add(q.id);draw()}}},rev.has(q.id)?"Unmark Review":"Mark for Review")," ",el("button",{on:{click:()=>{i=Math.max(0,i-1);draw()}}},"← Prev")," ",el("button",{class:"btn",on:{click:()=>{i=Math.min(d.questions.length-1,i+1);draw()}}},"Save & Next →")));
+  pal.replaceChildren(...d.questions.map((x,n)=>el("button",{class:(ans[x.id]?"done ":"")+(rev.has(x.id)?"rev ":"")+(n===i?"cur":""),on:{click:()=>{i=n;draw()}}},n+1)))};
+ show(el("h2",{},d.title),tm,body,el("h3",{},"Question Palette"),pal,el("p",{},el("button",{class:"btn",on:{click:()=>{if(confirm("Test submit करें?"))submit()}}},"Submit Test")));
+ document.documentElement.requestFullscreen?.().catch(()=>{});draw()}
+function result(r){const x=r.result;document.exitFullscreen?.().catch(()=>{});
+ show(el("h2",{},"Result"),el("div",{class:"card"},`Score: ${x.score} · सही ${x.correct} · गलत ${x.wrong} · छोड़े ${x.unattempted} · Accuracy ${x.accuracy}% · समय ${Math.floor(x.seconds_taken/60)}m ${x.seconds_taken%60}s · Rank ${x.rank}/${x.participants}`+(x.percentile!=null?` · Percentile ${x.percentile}`:"")),
+ el("h3",{},"Subject-wise"),...x.subjects.map(s=>el("div",{},`${s.subject}: ${s.correct}/${s.total}`)),x.weak_topics.length?el("p",{class:"no"},"Revise: "+x.weak_topics.join(", ")):"",
+ el("h3",{},"Solutions"),...r.review.map((q,n)=>el("div",{class:"card"},el("b",{},`${n+1}. ${q.question}`),el("p",{class:q.is_correct?"ok":"no"},`आपका उत्तर: ${q.selected_option||"—"} · सही: ${q.correct_option}`),q.explanation?el("p",{},q.explanation):"")),el("button",{class:"btn",on:{click:list}},"Back to Tests"))}
+list();
+</script></body></html>
