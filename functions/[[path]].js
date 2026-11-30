@@ -8,6 +8,17 @@ function esc(value = "") {
   }[c]));
 }
 
+function mdToHtml(src){const e=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+ const inl=s=>e(s).replace(/!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g,'<img src="$2" alt="$1" loading="lazy">').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[^\s)]*)\)/g,'<a href="$2" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<i>$2</i>");
+ return String(src||"").replace(/\r/g,"").split(/\n{2,}/).map(b=>{const L=b.split("\n").filter(x=>x.trim()!=="");if(!L.length)return"";
+  if(/^### /.test(L[0]))return"<h3>"+inl(L[0].slice(4))+"</h3>"+(L.length>1?"<p>"+L.slice(1).map(inl).join("<br>")+"</p>":"");
+  if(/^## /.test(L[0]))return"<h2>"+inl(L[0].slice(3))+"</h2>"+(L.length>1?"<p>"+L.slice(1).map(inl).join("<br>")+"</p>":"");
+  if(L.every(x=>/^- /.test(x)))return"<ul>"+L.map(x=>"<li>"+inl(x.slice(2))+"</li>").join("")+"</ul>";
+  if(L.every(x=>/^\d+\. /.test(x)))return"<ol>"+L.map(x=>"<li>"+inl(x.replace(/^\d+\. /,""))+"</li>").join("")+"</ol>";
+  if(L.every(x=>/^> ?/.test(x)))return"<blockquote>"+L.map(x=>inl(x.replace(/^> ?/,""))).join("<br>")+"</blockquote>";
+  if(L.every(x=>/^\|/.test(x))){const R=L.filter(x=>!/^\|\s*:?-+/.test(x)).map(x=>x.replace(/^\||\|$/g,"").split("|").map(c=>c.trim()));return'<div class="tw"><table>'+R.map((r,i)=>"<tr>"+r.map(c=>(i?"<td>":"<th>")+inl(c)+(i?"</td>":"</th>")).join("")+"</tr>").join("")+"</table></div>"}
+  return"<p>"+L.map(inl).join("<br>")+"</p>"}).join("\n")}
+
 export async function onRequest(context) {
   const url = new URL(context.request.url);
   const parts = url.pathname.split("/").filter(Boolean);
@@ -24,7 +35,8 @@ export async function onRequest(context) {
   }
 
   try {
-    const res = await fetch(API + "/api/public/posts/" + encodeURIComponent(slug));
+    const [res, metaRes] = await Promise.all([fetch(API + "/api/public/posts/" + encodeURIComponent(slug)), fetch(API + "/api/public/post-meta?slug=" + encodeURIComponent(slug)).catch(() => null)]);
+    const meta = metaRes && metaRes.ok ? ((await metaRes.json().catch(() => ({}))).meta || {}) : {};
 
     if (res.status === 404) {
       return context.next();
@@ -42,8 +54,9 @@ export async function onRequest(context) {
     const p = data.post;
     const title = p.seo_title || p.title;
     const description = p.seo_description || p.excerpt || p.title;
-    const canonical = SITE + "/" + encodeURIComponent(p.slug) + "/";
-    const articleText = esc(p.body).replace(/\r?\n/g, "<br>");
+    const canonical = /^https:\/\//.test(meta.canonical_url || "") ? meta.canonical_url : SITE + "/" + encodeURIComponent(p.slug) + "/";
+    const img = /^https:\/\//.test(meta.featured_image || "") ? meta.featured_image : "";
+    const articleText = (img ? `<img src="${esc(img)}" alt="${esc(p.title)}" style="width:100%;border-radius:10px;margin-bottom:18px">` : "") + mdToHtml(p.body);
 
     const schema = {
       "@context": "https://schema.org",
@@ -68,14 +81,14 @@ export async function onRequest(context) {
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${canonical}">
 <meta property="og:type" content="article">
-<meta property="og:title" content="${esc(title)}">
+<meta property="og:title" content="${esc(title)}">${meta.noindex ? '<meta name="robots" content="noindex,follow">' : ""}${img ? `<meta property="og:image" content="${esc(img)}"><meta name="twitter:card" content="summary_large_image">` : ""}
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${canonical}">
 <link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;500;600&family=Rajdhani:wght@600;700&family=Yatra+One&display=swap" rel="stylesheet"><link rel="stylesheet" href="/assets/theme.css">
 <script type="application/ld+json">${JSON.stringify(schema).replace(/</g, "\\u003c")}</script>
 <style>
 .article-wrap{max-width:850px;margin:45px auto;padding:0 20px}
-.article-body{font-size:17px;line-height:2;color:#383034;overflow-wrap:anywhere}
+.article-body img{max-width:100%;height:auto}.article-body h2,.article-body h3{color:#6E1F2C}.article-body blockquote{border-left:4px solid #C89B3C;margin:14px 0;padding:6px 14px;background:#faf6ea}.article-body .tw{overflow-x:auto}.article-body table{border-collapse:collapse}.article-body td,.article-body th{border:1px solid #ddd;padding:7px 10px}.article-body{font-size:17px;line-height:2;color:#383034;overflow-wrap:anywhere}
 .article-meta{color:#786f73;font-size:13px}
 .article-excerpt{font-size:18px;color:#786f73;line-height:1.8}
 </style>
