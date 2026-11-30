@@ -1,0 +1,53 @@
+
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#741b36">
+<title>Article | Rajasthan Exam Preparation</title>
+<meta name="description" content="Rajasthan Exam Preparation article">
+<link rel="stylesheet" href="/assets/styles.css">
+<style>
+.article-wrap{max-width:850px;margin:45px auto;padding:0 20px}
+.article-body{font-size:17px;line-height:2;color:#383034;white-space:pre-wrap;overflow-wrap:anywhere}
+.article-wrap h1{font-size:clamp(28px,5vw,42px);color:#421021}
+.article-meta{color:#786f73;font-size:13px}
+.article-excerpt{font-size:18px;color:#786f73;line-height:1.8}
+</style>
+</head>
+<body>
+<div class="topline">Rajasthan Exam Preparation</div>
+<header class="header">
+<a class="logo" href="/"><span>RE</span><b>Rajasthan Exam<small>PREPARATION PORTAL</small></b></a>
+<nav><a href="/">Home</a><a href="/posts/">All Posts</a></nav>
+</header>
+<main class="article-wrap" id="article">Loading article...</main>
+<footer><p>© Rajasthan Exam Preparation</p></footer>
+<script>
+const API="https://rajasthan-exam-preparation-api.vsiyag2.workers.dev";
+const root=document.getElementById("article");
+const slug=new URLSearchParams(location.search).get("slug");
+function safe(value){return String(value||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function load(){
+ if(!slug){root.textContent="Article URL is invalid.";return;}
+ try{
+  const res=await fetch(API+"/api/public/posts/"+encodeURIComponent(slug));
+  const data=await res.json();
+  if(!res.ok||!data.ok){root.textContent="यह पोस्ट उपलब्ध नहीं है।";return;}
+  const p=data.post;
+  document.title=(p.seo_title||p.title)+" | Rajasthan Exam Preparation";
+  document.querySelector('meta[name="description"]').content=p.seo_description||p.excerpt||p.title;
+  root.innerHTML=`
+   <div class="article-meta">${safe(p.category_name||"Rajasthan Exams")}</div>
+   <h1>${safe(p.title)}</h1>
+   <p class="article-excerpt">${safe(p.excerpt)}</p>
+   <hr>
+   <div class="article-body">${safe(p.body).replace(/\n/g,"<br>")}</div>
+   <p><a href="/posts/">← सभी पोस्ट देखें</a></p>`;
+ }catch(e){root.textContent="Article लोड नहीं हो पाया।";}
+}
+load();
+</script>
+</body>
+</html>
