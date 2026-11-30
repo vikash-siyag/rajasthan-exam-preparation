@@ -1,5 +1,5 @@
 // Extra API: students, quiz engine (server-side scoring), admin quiz/import/stats, products & Razorpay.
-const OWNED = /^\/api\/(admin\/(nodes|questions|quizzes|import|exams|materials|stats|settings|audit|products|coupons|doubts)|public\/(tree|quizzes|categories|library|exams|leaderboard|materials|settings|products)|student|quiz|payments)(\/|$)/;
+const OWNED = /^\/api\/(files|admin\/(post-meta|upload|nodes|questions|quizzes|import|exams|materials|stats|settings|audit|products|coupons|doubts)|public\/(post-meta|tree|quizzes|categories|library|exams|leaderboard|materials|settings|products)|student|quiz|payments)(\/|$)/;
 const SEC = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin", "X-Frame-Options": "DENY" };
 const OPTS = ["A", "B", "C", "D"];
 const now = () => new Date().toISOString();
@@ -35,6 +35,15 @@ export async function handle(request, env, core, h) {
   try {
     // ---------- PUBLIC ----------
     if (m === "GET" && path === "/api/public/exams") return ok({ exams: (await env.DB.prepare("SELECT id,name,slug FROM exams WHERE is_active=1 ORDER BY sort_order").all()).results });
+    if (m === "GET" && path === "/api/public/post-meta") { const r = await env.DB.prepare("SELECT pm.featured_image,pm.canonical_url,pm.noindex FROM post_meta pm JOIN posts p ON p.id=pm.post_id WHERE p.slug=? AND p.status='published'").bind(String(url.searchParams.get("slug") || "")).first(); return ok({ meta: r || {} }); }
+    const fm = path.match(/^\/api\/files\/((?:img|pdf)\/[a-f0-9]{16,64}\.(?:pdf|png|jpg|webp))$/);
+    if (m === "GET" && fm) {
+      if (!env.FILES) return bad("File storage not enabled", 503);
+      const o = await env.FILES.get(fm[1]); if (!o) return bad("Not found", 404);
+      const h2 = new Headers({ "Content-Type": o.httpMetadata?.contentType || "application/octet-stream", "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" });
+      if (fm[1].startsWith("pdf/")) h2.set("Content-Disposition", "inline");
+      return new Response(o.body, { headers: h2 });
+    }
     if (m === "GET" && path === "/api/public/tree") {
       const sp = url.searchParams, kind = sp.get("kind"), pid = sp.get("parent") ? num(sp.get("parent")) : null, u = await getUser().catch(() => null), nowS = now().replace("T", " ").slice(0, 19);
       const seed = kind ? "kind=?" : "parent_id IS ?", bv = kind || pid;
@@ -106,7 +115,7 @@ export async function handle(request, env, core, h) {
     if (m === "POST" && path === "/api/student/logout") { await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha256(bearer())).run(); return ok(); }
 
     // ---------- STUDENT / QUIZ (login required) ----------
-    if (/^\/api\/(student|quiz|payments\/create-order)/.test(path)) {
+    if (/^\/api\/(student|quiz|payments\/(create-order|verify))/.test(path)) {
       const u = await getUser(); if (!u || u.role !== "student") return bad("Login required", 401);
       if (m === "GET" && path === "/api/student/me") return ok({ student: u });
       if (m === "GET" && path === "/api/student/history") {
@@ -161,6 +170,16 @@ export async function handle(request, env, core, h) {
         if (!at) return bad("Result not found", 404);
         return ok(await resultDetail(env, at));
       }
+      if (m === "POST" && path === "/api/payments/verify") {
+        if (!env.RAZORPAY_KEY_SECRET) return bad("Payments are not configured yet", 503);
+        const b = await readBody(request); const oid = String(b?.razorpay_order_id || ""), pid = String(b?.razorpay_payment_id || ""), sig = String(b?.razorpay_signature || "");
+        if (!oid || !pid || !sig) return bad("Missing payment fields", 400);
+        if (!safeEq(await hmacHex(env.RAZORPAY_KEY_SECRET, oid + "|" + pid), sig)) return bad("Payment signature mismatch", 400);
+        const o = await env.DB.prepare("SELECT * FROM orders WHERE provider_order_id=? AND user_id=?").bind(oid, u.id).first();
+        if (!o) return bad("Order not found", 404);
+        if (o.status === "pending") await activateOrder(env, o, pid);
+        return ok({ status: "paid" });
+      }
       if (m === "POST" && path === "/api/payments/create-order") {
         if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) return bad("Payments are not configured yet", 503);
         const b = await readBody(request);
@@ -171,7 +190,8 @@ export async function handle(request, env, core, h) {
         if (amount < 100) return bad("Amount too low for online payment");
         const oid = randomHex(12);
         const rz = await fetch("https://api.razorpay.com/v1/orders", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(env.RAZORPAY_KEY_ID + ":" + env.RAZORPAY_KEY_SECRET) }, body: JSON.stringify({ amount, currency: "INR", receipt: oid }) });
-        if (!rz.ok) return bad("Payment gateway error", 502);
+        if (rz.status === 401) return secure(response({ ok: false, error: "Payment gateway authentication failed", gateway: true }, 401));
+        if (!rz.ok) return bad("Payment gateway error", 500);
         const ro = await rz.json();
         await env.DB.batch([
           env.DB.prepare("INSERT INTO orders(id,user_id,amount_paise,status,payment_provider,provider_order_id) VALUES(?,?,?,'pending','razorpay',?)").bind(oid, u.id, amount, ro.id),
@@ -194,13 +214,7 @@ export async function handle(request, env, core, h) {
       const ev = JSON.parse(raw); const pay = ev?.payload?.payment?.entity;
       if (ev.event === "payment.captured" && pay?.order_id) {
         const o = await env.DB.prepare("SELECT * FROM orders WHERE provider_order_id=? AND status='pending'").bind(pay.order_id).first();
-        if (o && o.amount_paise === pay.amount) {
-          const items = (await env.DB.prepare("SELECT product_id FROM order_items WHERE order_id=?").bind(o.id).all()).results;
-          await env.DB.batch([
-            env.DB.prepare("UPDATE orders SET status='paid',provider_payment_id=? WHERE id=?").bind(pay.id, o.id),
-            ...items.map((i) => env.DB.prepare("INSERT OR IGNORE INTO entitlements(user_id,product_id,order_id,expires_at) SELECT ?,p.id,?,CASE WHEN c.validity_days>0 THEN datetime('now','+'||c.validity_days||' days') END FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.id=?").bind(o.user_id, o.id, i.product_id)),
-          ]);
-        }
+        if (o && o.amount_paise === pay.amount) await activateOrder(env, o, pay.id);
       }
       return ok();
     }
@@ -224,6 +238,24 @@ export async function handle(request, env, core, h) {
       if (path === "/api/admin/settings") {
         if (m === "PUT") { const b = await readBody(request) || {}; const allowed = ["site_name", "whatsapp_url", "announcement", "contact_email", "ga_id", "theme_color"]; const st = Object.keys(b).filter((k) => allowed.includes(k)).map((k) => env.DB.prepare("INSERT INTO site_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(k, String(b[k]).slice(0, 500), now())); if (st.length) await env.DB.batch(st); await audit(a, "update", "settings", ""); return ok(); }
       }
+      if (m === "POST" && path === "/api/admin/upload") {
+        if (!env.FILES) return bad("File storage (R2) अभी चालू नहीं है। Cloudflare dashboard में R2 enable करके DEPLOY.md के steps फॉलो करें।", 503);
+        const type = (request.headers.get("Content-Type") || "").split(";")[0].trim(), ext = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[type];
+        if (!ext) return bad("सिर्फ़ PDF, PNG, JPG, WEBP की अनुमति है");
+        const max = ext === "pdf" ? 25 * 1048576 : 5 * 1048576; if (num(request.headers.get("Content-Length")) > max) return bad(`File बहुत बड़ी है (max ${max / 1048576} MB)`, 413);
+        const buf = await request.arrayBuffer(); if (buf.byteLength > max || buf.byteLength < 8) return bad("File size invalid", 413);
+        const b = new Uint8Array(buf, 0, 12), hex = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+        const magic = { pdf: hex.startsWith("25504446"), png: hex.startsWith("89504e47"), jpg: hex.startsWith("ffd8ff"), webp: hex.startsWith("52494646") && hex.slice(16, 24) === "57454250" }[ext];
+        if (!magic) return bad("File का content उसके type से मेल नहीं खाता");
+        const key = (ext === "pdf" ? "pdf/" : "img/") + randomHex(16) + "." + ext;
+        await env.FILES.put(key, buf, { httpMetadata: { contentType: type } }); await audit(a, "upload", "file", key);
+        return ok({ url: "https://rajasthan-exam-preparation-api.vsiyag2.workers.dev/api/files/" + key, key }, 201);
+      }
+      const pm = path.match(/^\/api\/admin\/post-meta\/(\d+)$/);
+      if (pm) { const id = num(pm[1]);
+        if (m === "GET") return ok({ meta: (await env.DB.prepare("SELECT featured_image,canonical_url,noindex FROM post_meta WHERE post_id=?").bind(id).first()) || {} });
+        if (m === "PUT") { const b = (await readBody(request)) || {}; const fi = String(b.featured_image || "").trim(), cu = String(b.canonical_url || "").trim(); if ((fi && !/^https:\/\//.test(fi)) || (cu && !/^https:\/\//.test(cu))) return bad("URLs must start with https://");
+          await env.DB.prepare("INSERT INTO post_meta(post_id,featured_image,canonical_url,noindex,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(post_id) DO UPDATE SET featured_image=excluded.featured_image,canonical_url=excluded.canonical_url,noindex=excluded.noindex,updated_at=excluded.updated_at").bind(id, fi || null, cu || null, b.noindex ? 1 : 0, now()).run(); return ok(); } }
       // Course tree (group > exam > course > subject > chapter)
       const nd = (b) => { const name = String(b.name || "").trim(); if (!name || name.length > 120) return { error: "Name required (max 120)" }; const kind = ["group", "exam", "course", "subject", "chapter"].includes(b.kind) ? b.kind : "subject"; const img = String(b.image_url || "").trim(); if (img && !/^https:\/\//.test(img)) return { error: "Image URL must start with https://" };
         let slug = String(b.slug || "").trim().toLowerCase(); if (!slug) slug = (name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "n") + "-" + randomHex(2); if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return { error: "Invalid slug" };
@@ -341,4 +373,17 @@ async function resultDetail(env, at) {
   const t = (Date.parse(a.submitted_at) - Date.parse(String(a.started_at).includes("T") ? a.started_at : String(a.started_at).replace(" ", "T") + "Z")) / 1000;
   const attempted = a.correct_count + a.wrong_count;
   return { result: { attempt_id: a.id, title: a.title, score: a.score, total_marks: a.total_marks, percentage: a.total_marks ? Math.max(0, Math.round((1000 * a.score) / a.total_marks) / 10) : 0, correct: a.correct_count, wrong: a.wrong_count, attempted, unattempted: a.unattempted_count, none: a.none_count, total: a.total_questions, accuracy: attempted ? Math.round((1000 * a.correct_count) / attempted) / 10 : 0, seconds_taken: Math.round(t), duration_minutes: a.duration_minutes, min_attempt_percent: a.min_attempt_percent, qualified: !!a.qualified, rank, participants: total, percentile: total >= 20 && rank ? Math.round((1000 * (total - rank)) / total) / 10 : null, subjects, weak_topics: subjects.filter((s) => s.correct / s.total < 0.5).map((s) => s.subject), leaderboard }, review: items };
+}
+
+async function hmacHex(secret, data) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data))), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+function safeEq(a, b) { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0); return d === 0; }
+async function activateOrder(env, o, payId) {
+  const items = (await env.DB.prepare("SELECT product_id FROM order_items WHERE order_id=?").bind(o.id).all()).results;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE orders SET status='paid',provider_payment_id=? WHERE id=? AND status='pending'").bind(payId, o.id),
+    ...items.map((i) => env.DB.prepare("INSERT OR IGNORE INTO entitlements(user_id,product_id,order_id,expires_at) SELECT ?,p.id,?,CASE WHEN c.validity_days>0 THEN datetime('now','+'||c.validity_days||' days') END FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.id=?").bind(o.user_id, o.id, i.product_id)),
+  ]);
 }
