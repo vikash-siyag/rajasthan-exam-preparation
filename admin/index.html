@@ -1,0 +1,273 @@
+
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#741b36">
+<meta name="robots" content="noindex,nofollow">
+<title>Admin Login | Rajasthan Exam Preparation</title>
+
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;min-height:100vh;display:grid;place-items:center;
+ padding:20px;background:#faf6f2;
+ font-family:Arial,sans-serif;color:#292027
+}
+.card{
+ width:100%;max-width:440px;background:white;
+ padding:30px;border-radius:18px;
+ box-shadow:0 15px 50px #42102115
+}
+.brand{font-size:20px;font-weight:800;color:#741b36}
+h1{font-size:25px;margin:22px 0 8px}
+.desc{font-size:13px;color:#766b70;line-height:1.6}
+.tabs{display:flex;gap:10px;margin:22px 0}
+.tabs button{flex:1}
+label{display:block;font-size:13px;font-weight:700;margin:15px 0 7px}
+input{
+ width:100%;padding:13px;border:1px solid #ddd;
+ border-radius:8px;font-size:14px
+}
+button{
+ padding:13px;border:0;border-radius:8px;
+ background:#741b36;color:white;font-weight:700;
+ cursor:pointer
+}
+form>button{width:100%;margin-top:20px}
+.tabs button.inactive{background:#f4e9ed;color:#741b36}
+.status{
+ margin-top:17px;padding:12px;border-radius:8px;
+ background:#f8f0f2;font-size:13px;line-height:1.6;
+ overflow-wrap:anywhere
+}
+.error{color:#a02035}
+.hidden{display:none!important}
+.muted{font-size:12px;color:#777;line-height:1.6}
+</style>
+</head>
+
+<body>
+<main class="card">
+
+<div class="brand">RE | Rajasthan Exam</div>
+<h1>Admin Panel</h1>
+<p class="desc">
+राजस्थान प्रतियोगी परीक्षा प्लेटफॉर्म का सुरक्षित प्रशासनिक पैनल।
+</p>
+
+<section id="auth">
+
+<div class="tabs">
+<button id="loginTab">Admin Login</button>
+<button id="setupTab" class="inactive">First Setup</button>
+</div>
+
+<form id="loginForm">
+<label>Email Address</label>
+<input id="loginEmail" type="email" required autocomplete="username">
+
+<label>Password</label>
+<input id="loginPassword" type="password" required autocomplete="current-password">
+
+<button type="submit">Login to Dashboard</button>
+</form>
+
+<form id="setupForm" class="hidden">
+<label>Admin Setup Secret</label>
+<input id="setupKey" type="password" required autocomplete="off">
+
+<label>Admin Name</label>
+<input id="adminName" required minlength="2" maxlength="80">
+
+<label>Email Address</label>
+<input id="adminEmail" type="email" required>
+
+<label>Create Password (minimum 12 characters)</label>
+<input id="adminPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password">
+
+<button type="submit">Create First Admin</button>
+<p class="muted">
+पहला Admin account केवल एक बार बनाया जा सकता है।
+Setup Secret और Password किसी से साझा न करें।
+</p>
+</form>
+
+<div id="status" class="status" role="status" aria-live="polite">
+API से कनेक्शन तैयार है।
+</div>
+</section>
+
+<section id="dashboard" class="hidden">
+<h1 id="welcome">Welcome Admin</h1>
+<p id="adminEmailView" class="desc"></p>
+
+<div class="status">
+आपका Admin Login सफल है। Dashboard modules अगले चरण में जोड़े जाएँगे।
+</div>
+
+<button id="logoutBtn" style="width:100%;margin-top:20px">
+Logout
+</button>
+</section>
+
+</main>
+
+<script>
+const API =
+"https://rajasthan-exam-preparation-api.vsiyag2.workers.dev";
+
+const $ = id => document.getElementById(id);
+const TOKEN_KEY = "rep_admin_session";
+
+function message(text,error=false){
+ $("status").textContent=text;
+ $("status").classList.toggle("error",error);
+}
+
+function switchTab(setup){
+ $("loginForm").classList.toggle("hidden",setup);
+ $("setupForm").classList.toggle("hidden",!setup);
+
+ $("loginTab").classList.toggle("inactive",setup);
+ $("setupTab").classList.toggle("inactive",!setup);
+
+ message(setup
+  ? "पहला Admin account बनाने के लिए विवरण भरें।"
+  : "अपने Admin credentials से Login करें।"
+ );
+}
+
+$("loginTab").onclick=()=>switchTab(false);
+$("setupTab").onclick=()=>switchTab(true);
+
+async function api(path,options={}){
+ const result=await fetch(API+path,{
+  ...options,
+  headers:{
+   "Content-Type":"application/json",
+   ...(options.headers||{})
+  }
+ });
+
+ const data=await result.json().catch(()=>({}));
+
+ if(!result.ok || data.ok===false){
+  throw new Error(data.error||data.message||"Request failed");
+ }
+
+ return data;
+}
+
+function showDashboard(admin){
+ $("auth").classList.add("hidden");
+ $("dashboard").classList.remove("hidden");
+ $("welcome").textContent="Welcome, "+admin.name;
+ $("adminEmailView").textContent=admin.email;
+}
+
+// First Admin Setup
+$("setupForm").addEventListener("submit",async event=>{
+ event.preventDefault();
+
+ const button=$("setupForm").querySelector("button");
+ button.disabled=true;
+ button.textContent="Creating Account...";
+
+ try{
+  const result=await api("/api/admin/setup",{
+   method:"POST",
+   headers:{
+    "X-Admin-Setup-Key":$("setupKey").value
+   },
+   body:JSON.stringify({
+    name:$("adminName").value.trim(),
+    email:$("adminEmail").value.trim(),
+    password:$("adminPassword").value
+   })
+  });
+
+  $("setupKey").value="";
+  $("adminPassword").value="";
+  $("loginEmail").value=$("adminEmail").value;
+
+  switchTab(false);
+  message(result.message+" अब Login करें।");
+
+ }catch(error){
+  message(error.message,true);
+ }finally{
+  button.disabled=false;
+  button.textContent="Create First Admin";
+ }
+});
+
+// Admin Login
+$("loginForm").addEventListener("submit",async event=>{
+ event.preventDefault();
+
+ const button=$("loginForm").querySelector("button");
+ button.disabled=true;
+ button.textContent="Signing In...";
+
+ try{
+  const result=await api("/api/admin/login",{
+   method:"POST",
+   body:JSON.stringify({
+    email:$("loginEmail").value.trim(),
+    password:$("loginPassword").value
+   })
+  });
+
+  sessionStorage.setItem(TOKEN_KEY,result.token);
+  showDashboard(result.admin);
+
+ }catch(error){
+  message(error.message,true);
+ }finally{
+  button.disabled=false;
+  button.textContent="Login to Dashboard";
+ }
+});
+
+// Logout
+$("logoutBtn").addEventListener("click",async()=>{
+ const token=sessionStorage.getItem(TOKEN_KEY);
+
+ try{
+  if(token){
+   await api("/api/admin/logout",{
+    method:"POST",
+    headers:{Authorization:"Bearer "+token}
+   });
+  }
+ }catch(error){}
+
+ sessionStorage.removeItem(TOKEN_KEY);
+ $("dashboard").classList.add("hidden");
+ $("auth").classList.remove("hidden");
+ $("loginPassword").value="";
+ switchTab(false);
+ message("आप सफलतापूर्वक Logout हो गए हैं।");
+});
+
+// Restore current session
+(async()=>{
+ const token=sessionStorage.getItem(TOKEN_KEY);
+ if(!token)return;
+
+ try{
+  const result=await api("/api/admin/me",{
+   headers:{Authorization:"Bearer "+token}
+  });
+  showDashboard(result.admin);
+ }catch(error){
+  sessionStorage.removeItem(TOKEN_KEY);
+  message("Session expire हो गया। कृपया दोबारा Login करें।",true);
+ }
+})();
+</script>
+
+</body>
+</html>
