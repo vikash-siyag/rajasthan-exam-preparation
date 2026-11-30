@@ -18,3 +18,9 @@ R2 file uploads (enable R2 in dashboard first; materials use https links for now
 - Redeploy Worker: `npx wrangler deploy` (new endpoints: /api/public/tree, /api/public/quizzes/:id, /api/student/library, /api/admin/nodes, quiz settings).
 - Admin -> /admin/quiz.html -> "Courses" tab: build Group > Exam > Course > Subject > Chapter, set thumbnail, description, price, validity.
 - Put Tests (Quizzes tab -> Settings -> Folder), PDFs (Materials tab -> Folder) and Posts (post editor category) inside folders.
+
+## Update 5 (profile, chapter reader, posts manager, coupons, file-based tests)
+- DB: `database/migrations/004_post_order.sql` is ALREADY applied. Do not run again.
+- Redeploy Worker: `npx wrangler deploy` (new: /api/student/profile, /api/student/password, /api/payments/coupon-check, /api/admin/quizzes/:id/import, /api/admin/coupons list/toggle/delete, posts/:id/meta).
+- Admin: /admin/posts.html (Posts Manager), /admin/quiz.html -> Quizzes (file se test), Coupons tab.
+- Image upload buttons need R2 enabled + FILES binding (see earlier notes). Without R2 they show an error; paste an https image URL instead.
