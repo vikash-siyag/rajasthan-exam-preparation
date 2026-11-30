@@ -1,7 +1,7 @@
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "https://rajasthan-exam-preparation.pages.dev",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Setup-Key",
   "Content-Type": "application/json; charset=utf-8",
   "Vary": "Origin"
@@ -62,13 +62,13 @@ async function hashPassword(password, salt = randomHex(16)) {
 async function verifyPassword(password, stored) {
   try {
     const [algorithm, iterations, salt, expected] = stored.split("$");
+
     if (algorithm !== "pbkdf2" || Number(iterations) !== ITERATIONS) {
       return false;
     }
 
     const actual = await hashPassword(password, salt);
-    const actualHash = actual.split("$")[3];
-    const a = fromBase64(actualHash);
+    const a = fromBase64(actual.split("$")[3]);
     const b = fromBase64(expected);
 
     if (a.length !== b.length) return false;
@@ -77,6 +77,7 @@ async function verifyPassword(password, stored) {
     for (let i = 0; i < a.length; i++) {
       difference |= a[i] ^ b[i];
     }
+
     return difference === 0;
   } catch {
     return false;
@@ -112,29 +113,67 @@ async function getAdmin(request, env) {
   return session || null;
 }
 
+function validPost(body) {
+  const title = String(body.title || "").trim();
+  const slug = String(body.slug || "").trim().toLowerCase();
+  const status = ["draft", "published", "archived"].includes(body.status)
+    ? body.status
+    : "draft";
+
+  if (!title || title.length > 250) {
+    return { error: "Title is required (maximum 250 characters)" };
+  }
+
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 200) {
+    return { error: "Enter a valid URL slug using lowercase letters, numbers and hyphens" };
+  }
+
+  if (String(body.body || "").length > 1000000) {
+    return { error: "Post content is too large" };
+  }
+
+  return {
+    title,
+    slug,
+    status,
+    excerpt: String(body.excerpt || "").slice(0, 1000),
+    content: String(body.body || ""),
+    categoryId: body.category_id ? Number(body.category_id) : null,
+    seoTitle: String(body.seo_title || "").slice(0, 250),
+    seoDescription: String(body.seo_description || "").slice(0, 320)
+  };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    if (request.headers.get("Origin") &&
-        request.headers.get("Origin") !== "https://rajasthan-exam-preparation.pages.dev") {
+    if (
+      request.headers.get("Origin") &&
+      request.headers.get("Origin") !== "https://rajasthan-exam-preparation.pages.dev"
+    ) {
       return response({ ok: false, error: "Origin not allowed" }, 403);
     }
 
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, {
+        status: 204,
+        headers: CORS_HEADERS
+      });
     }
 
     try {
+      // Health Check
       if (path === "/api/health" && request.method === "GET") {
         return response({
           ok: true,
           service: "Rajasthan Exam Preparation API",
-          stage: "admin-authentication"
+          stage: "admin-posts-management"
         });
       }
 
+      // Database Test
       if (path === "/api/db-test" && request.method === "GET") {
         const result = await env.DB.prepare(
           "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
@@ -142,25 +181,35 @@ export default {
 
         return response({
           ok: true,
-          message: "D1 Database connected successfully!",
+          message: "D1 Database connected successfully",
           tables_count: result.results.length,
           tables: result.results.map(row => row.name)
         });
       }
 
-      // Create the first Admin account
+      // First Admin Setup
       if (path === "/api/admin/setup" && request.method === "POST") {
         if (!env.ADMIN_SETUP_KEY) {
-          return response({ ok: false, error: "Admin setup secret is missing" }, 500);
+          return response({
+            ok: false,
+            error: "Admin setup secret is missing"
+          }, 500);
         }
 
-        const suppliedKey = request.headers.get("X-Admin-Setup-Key") || "";
+        const suppliedKey =
+          request.headers.get("X-Admin-Setup-Key") || "";
+
         if (suppliedKey !== env.ADMIN_SETUP_KEY) {
-          return response({ ok: false, error: "Invalid setup key" }, 403);
+          return response({
+            ok: false,
+            error: "Invalid setup key"
+          }, 403);
         }
 
         const body = await readBody(request);
-        if (!body) return response({ ok: false, error: "Invalid JSON" }, 400);
+        if (!body) {
+          return response({ ok: false, error: "Invalid JSON" }, 400);
+        }
 
         const name = String(body.name || "").trim();
         const email = String(body.email || "").trim().toLowerCase();
@@ -183,27 +232,34 @@ export default {
         ).first();
 
         if (existing) {
-          return response({ ok: false, error: "Admin account already exists" }, 409);
+          return response({
+            ok: false,
+            error: "Admin account already exists"
+          }, 409);
         }
 
         const id = randomHex(16);
         const passwordHash = await hashPassword(password);
 
         await env.DB.prepare(`
-          INSERT INTO users (id, name, email, password_hash, role, is_active)
+          INSERT INTO users
+          (id, name, email, password_hash, role, is_active)
           VALUES (?, ?, ?, ?, 'admin', 1)
         `).bind(id, name, email, passwordHash).run();
 
         return response({
           ok: true,
-          message: "First Admin account created successfully. You can now login."
+          message: "First Admin account created successfully"
         }, 201);
       }
 
       // Admin Login
       if (path === "/api/admin/login" && request.method === "POST") {
         const body = await readBody(request);
-        if (!body) return response({ ok: false, error: "Invalid JSON" }, 400);
+
+        if (!body) {
+          return response({ ok: false, error: "Invalid JSON" }, 400);
+        }
 
         const email = String(body.email || "").trim().toLowerCase();
         const password = String(body.password || "");
@@ -216,15 +272,21 @@ export default {
         `).bind(email).first();
 
         if (!user || !(await verifyPassword(password, user.password_hash))) {
-          return response({ ok: false, error: "Invalid email or password" }, 401);
+          return response({
+            ok: false,
+            error: "Invalid email or password"
+          }, 401);
         }
 
         const token = randomHex(32);
         const tokenHash = await sha256(token);
-        const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
+        const expiresAt = new Date(
+          Date.now() + SESSION_DAYS * 86400000
+        ).toISOString();
 
         await env.DB.prepare(`
-          INSERT INTO admin_sessions (id, user_id, token_hash, expires_at)
+          INSERT INTO admin_sessions
+          (id, user_id, token_hash, expires_at)
           VALUES (?, ?, ?, ?)
         `).bind(randomHex(16), user.id, tokenHash, expiresAt).run();
 
@@ -244,7 +306,10 @@ export default {
       // Current Admin
       if (path === "/api/admin/me" && request.method === "GET") {
         const admin = await getAdmin(request, env);
-        if (!admin) return response({ ok: false, error: "Unauthorized" }, 401);
+
+        if (!admin) {
+          return response({ ok: false, error: "Unauthorized" }, 401);
+        }
 
         return response({ ok: true, admin });
       }
@@ -260,13 +325,201 @@ export default {
           ).bind(await sha256(token)).run();
         }
 
-        return response({ ok: true, message: "Logged out successfully" });
+        return response({
+          ok: true,
+          message: "Logged out successfully"
+        });
       }
 
-      return response({ ok: false, error: "API route not found" }, 404);
+      // Admin Posts and Categories Authentication
+      if (
+        path === "/api/admin/posts" ||
+        path.startsWith("/api/admin/posts/") ||
+        path === "/api/admin/categories"
+      ) {
+        const admin = await getAdmin(request, env);
+
+        if (!admin) {
+          return response({ ok: false, error: "Unauthorized" }, 401);
+        }
+
+        // Get Categories
+        if (path === "/api/admin/categories" && request.method === "GET") {
+          const result = await env.DB.prepare(`
+            SELECT id, name, slug
+            FROM categories
+            ORDER BY sort_order, name
+          `).all();
+
+          return response({
+            ok: true,
+            categories: result.results
+          });
+        }
+
+        // Get All Posts
+        if (path === "/api/admin/posts" && request.method === "GET") {
+          const result = await env.DB.prepare(`
+            SELECT posts.*, categories.name AS category_name
+            FROM posts
+            LEFT JOIN categories ON categories.id = posts.category_id
+            ORDER BY posts.updated_at DESC
+            LIMIT 200
+          `).all();
+
+          return response({
+            ok: true,
+            posts: result.results
+          });
+        }
+
+        // Create New Post
+        if (path === "/api/admin/posts" && request.method === "POST") {
+          const body = await readBody(request);
+
+          if (!body) {
+            return response({ ok: false, error: "Invalid JSON" }, 400);
+          }
+
+          const post = validPost(body);
+
+          if (post.error) {
+            return response({ ok: false, error: post.error }, 400);
+          }
+
+          try {
+            const result = await env.DB.prepare(`
+              INSERT INTO posts (
+                title, slug, excerpt, body, category_id,
+                status, seo_title, seo_description, published_at
+              )
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).bind(
+              post.title,
+              post.slug,
+              post.excerpt,
+              post.content,
+              post.categoryId,
+              post.status,
+              post.seoTitle,
+              post.seoDescription,
+              post.status === "published" ? new Date().toISOString() : null
+            ).run();
+
+            return response({
+              ok: true,
+              message: "Post created successfully",
+              id: result.meta.last_row_id
+            }, 201);
+          } catch (error) {
+            return response({
+              ok: false,
+              error: "Could not create post. Check duplicate slug or category."
+            }, 400);
+          }
+        }
+
+        // Single Post ID
+        const match = path.match(/^\/api\/admin\/posts\/(\d+)$/);
+
+        if (match) {
+          const id = Number(match[1]);
+
+          // Get Single Post
+          if (request.method === "GET") {
+            const post = await env.DB.prepare(
+              "SELECT * FROM posts WHERE id = ?"
+            ).bind(id).first();
+
+            if (!post) {
+              return response({ ok: false, error: "Post not found" }, 404);
+            }
+
+            return response({ ok: true, post });
+          }
+
+          // Update Post
+          if (request.method === "PUT") {
+            const body = await readBody(request);
+
+            if (!body) {
+              return response({ ok: false, error: "Invalid JSON" }, 400);
+            }
+
+            const post = validPost(body);
+
+            if (post.error) {
+              return response({ ok: false, error: post.error }, 400);
+            }
+
+            try {
+              const result = await env.DB.prepare(`
+                UPDATE posts SET
+                  title = ?,
+                  slug = ?,
+                  excerpt = ?,
+                  body = ?,
+                  category_id = ?,
+                  status = ?,
+                  seo_title = ?,
+                  seo_description = ?,
+                  published_at = CASE
+                    WHEN ? = 'published'
+                    THEN COALESCE(published_at, ?)
+                    ELSE NULL
+                  END,
+                  updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+              `).bind(
+                post.title,
+                post.slug,
+                post.excerpt,
+                post.content,
+                post.categoryId,
+                post.status,
+                post.seoTitle,
+                post.seoDescription,
+                post.status,
+                new Date().toISOString(),
+                id
+              ).run();
+
+              return response({
+                ok: true,
+                message: "Post updated successfully",
+                changes: result.meta.changes
+              });
+            } catch (error) {
+              return response({
+                ok: false,
+                error: "Could not update post. Check duplicate slug or category."
+              }, 400);
+            }
+          }
+
+          // Delete Post
+          if (request.method === "DELETE") {
+            const result = await env.DB.prepare(
+              "DELETE FROM posts WHERE id = ?"
+            ).bind(id).run();
+
+            return response({
+              ok: true,
+              message: "Post deleted successfully",
+              changes: result.meta.changes
+            });
+          }
+        }
+      }
+
+      return response({
+        ok: false,
+        error: "API route not found"
+      }, 404);
 
     } catch (error) {
       console.error("API error:", error);
+
       return response({
         ok: false,
         error: "Internal server error"
