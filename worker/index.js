@@ -1,3 +1,4 @@
+import { handle } from "./extra.js";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "https://rajasthan-exam-preparation.pages.dev",
@@ -144,7 +145,7 @@ function validPost(body) {
   };
 }
 
-export default {
+const core = {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -569,4 +570,8 @@ export default {
       }, 500);
     }
   }
+};
+
+export default {
+  fetch: (request, env) => handle(request, env, core, { response, readBody, getAdmin, hashPassword, verifyPassword, sha256, randomHex })
 };
