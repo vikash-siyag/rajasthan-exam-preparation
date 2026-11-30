@@ -59,10 +59,11 @@ form>button{margin-top:18px}
  .grid2{grid-template-columns:1fr}
  .topbar{padding:14px}
 }
+.rtb{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.rtb button{padding:8px 11px;font-size:13px;background:#f4e9ed;color:#741b36}.article-prev{line-height:1.9}.article-prev img{max-width:100%}.article-prev table{border-collapse:collapse}.article-prev td,.article-prev th{border:1px solid #ddd;padding:6px 9px}.article-prev blockquote{border-left:4px solid #C89B3C;margin:10px 0;padding:4px 12px;background:#faf6ea}
 </style>
 </head>
 
-<body><p style="margin:8px 12px"><a href="/admin/quiz.html"><b>Quiz Manager (Questions, Import, Quizzes, Dashboard) →</b></a></p>
+<body><p style="margin:8px 12px"><a href="/admin/posts.html"><b>✏️ Posts Manager (नया) →</b></a> &nbsp; <a href="/admin/quiz.html"><b>🎯 Quiz Manager →</b></a></p>
 
 <header class="topbar">
  <div>
@@ -184,9 +185,16 @@ form>button{margin-top:18px}
     <label>Short Excerpt</label>
     <textarea id="postExcerpt" maxlength="1000" style="min-height:80px" placeholder="Short description of article"></textarea>
 
-    <label>Article Content *</label>
-    <textarea id="postBody" placeholder="Write your complete article content here..." required></textarea>
+    <label>Article Content * <small class="desc">(toolbar से format करें)</small></label>
+    <div id="tb" class="rtb"><button type="button" data-c="b"><b>B</b></button><button type="button" data-c="i"><i>I</i></button><button type="button" data-c="h2">H2</button><button type="button" data-c="h3">H3</button><button type="button" data-c="ul">• List</button><button type="button" data-c="ol">1. List</button><button type="button" data-c="q">❝ Quote</button><button type="button" data-c="a">🔗 Link</button><button type="button" data-c="img">🖼 Image URL</button><button type="button" data-c="tbl">▦ Table</button></div>
+    <textarea id="postBody" style="min-height:320px" placeholder="Write your complete article content here..." required></textarea>
+    <div class="rtb"><button type="button" id="prevBtn" class="inactive">👁 Preview</button><button type="button" id="imgUp" class="inactive">⬆ Image upload</button><button type="button" id="pdfUp" class="inactive">⬆ PDF upload</button></div>
+    <div id="preview" class="hidden card article-prev"></div><input type="file" id="fileIn" hidden>
 
+    <h2 style="margin-top:25px">Featured Image & Indexing</h2>
+    <label>Featured image URL (https://…)</label><input id="featuredImage" placeholder="https://…"><div class="rtb"><button type="button" id="featUp" class="inactive">⬆ Upload featured image</button></div>
+    <label>Canonical URL (खाली = अपने-आप)</label><input id="canonicalUrl" placeholder="https://…">
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="noindexBox" style="width:auto"> Search engines में index न करें (noindex)</label>
     <h2 style="margin-top:25px">SEO Settings</h2>
 
     <label>SEO Title</label>
@@ -470,6 +478,7 @@ async function editPost(id) {
   $("seoTitle").value = post.seo_title || "";
   $("seoDescription").value = post.seo_description || "";
 
+  try { const mm = (await api("/api/admin/post-meta/" + id)).meta || {}; $("featuredImage").value = mm.featured_image || ""; $("canonicalUrl").value = mm.canonical_url || ""; $("noindexBox").checked = !!mm.noindex; } catch (e) {}
   renderCategories(post.category_id);
   $("editorTitle").textContent = "Edit Post #" + post.id;
   $("savePostBtn").textContent = "Update Post";
@@ -501,10 +510,11 @@ $("postForm").addEventListener("submit", async event => {
  };
 
  try {
-  await api(id ? "/api/admin/posts/" + id : "/api/admin/posts", {
+  const saved = await api(id ? "/api/admin/posts/" + id : "/api/admin/posts", {
    method:id ? "PUT" : "POST",
    body:JSON.stringify(payload)
   });
+  await api("/api/admin/post-meta/" + (id || saved.id), {method:"PUT", body:JSON.stringify({featured_image:$("featuredImage").value.trim(), canonical_url:$("canonicalUrl").value.trim(), noindex:$("noindexBox").checked})});
 
   $("editor").classList.add("hidden");
   $("postForm").reset();
@@ -539,6 +549,32 @@ $("searchPosts").addEventListener("input", renderPosts);
 $("filterStatus").addEventListener("change", renderPosts);
 
 // Restore session
+function mdToHtml(src){const e=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+ const inl=s=>e(s).replace(/!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g,'<img src="$2" alt="$1" loading="lazy">').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[^\s)]*)\)/g,'<a href="$2" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<i>$2</i>");
+ return String(src||"").replace(/\r/g,"").split(/\n{2,}/).map(b=>{const L=b.split("\n").filter(x=>x.trim()!=="");if(!L.length)return"";
+  if(/^### /.test(L[0]))return"<h3>"+inl(L[0].slice(4))+"</h3>"+(L.length>1?"<p>"+L.slice(1).map(inl).join("<br>")+"</p>":"");
+  if(/^## /.test(L[0]))return"<h2>"+inl(L[0].slice(3))+"</h2>"+(L.length>1?"<p>"+L.slice(1).map(inl).join("<br>")+"</p>":"");
+  if(L.every(x=>/^- /.test(x)))return"<ul>"+L.map(x=>"<li>"+inl(x.slice(2))+"</li>").join("")+"</ul>";
+  if(L.every(x=>/^\d+\. /.test(x)))return"<ol>"+L.map(x=>"<li>"+inl(x.replace(/^\d+\. /,""))+"</li>").join("")+"</ol>";
+  if(L.every(x=>/^> ?/.test(x)))return"<blockquote>"+L.map(x=>inl(x.replace(/^> ?/,""))).join("<br>")+"</blockquote>";
+  if(L.every(x=>/^\|/.test(x))){const R=L.filter(x=>!/^\|\s*:?-+/.test(x)).map(x=>x.replace(/^\||\|$/g,"").split("|").map(c=>c.trim()));return'<div class="tw"><table>'+R.map((r,i)=>"<tr>"+r.map(c=>(i?"<td>":"<th>")+inl(c)+(i?"</td>":"</th>")).join("")+"</tr>").join("")+"</table></div>"}
+  return"<p>"+L.map(inl).join("<br>")+"</p>"}).join("\n")}
+
+(function(){const ta=$("postBody");
+ const wrap=(a,b,ph)=>{const s=ta.selectionStart,e=ta.selectionEnd,t=ta.value.slice(s,e)||ph;ta.setRangeText(a+t+b,s,e,"end");ta.focus()};
+ const pre=p=>{const s=ta.selectionStart,e=ta.selectionEnd,t=(ta.value.slice(s,e)||"आइटम").split("\n").map((l,i)=>(typeof p==="function"?p(i):p)+l).join("\n");ta.setRangeText((s&&ta.value[s-1]!=="\n"?"\n\n":"")+t+"\n\n",s,e,"end");ta.focus()};
+ const C={b:()=>wrap("**","**","bold"),i:()=>wrap("*","*","italic"),h2:()=>pre("## "),h3:()=>pre("### "),ul:()=>pre("- "),ol:()=>pre(i=>(i+1)+". "),q:()=>pre("> "),
+  a:()=>{const u=prompt("Link URL (https://…)");if(u)wrap("[","]("+u+")","लिंक टेक्स्ट")},img:()=>{const u=prompt("Image URL (https://…)");if(u&&/^https:\/\//.test(u))wrap("![","]("+u+")","image")},
+  tbl:()=>wrap("\n\n| Heading 1 | Heading 2 |\n|---|---|\n| Cell 1 | Cell 2 |\n| Cell 3 | Cell 4 |\n\n","","")};
+ $("tb").addEventListener("click",e=>{const c=e.target.closest("button")?.dataset.c;if(c)C[c]()});
+ $("prevBtn").onclick=()=>{const p=$("preview");p.classList.toggle("hidden");if(!p.classList.contains("hidden"))p.innerHTML=mdToHtml(ta.value)};
+ ta.addEventListener("input",()=>{if(!$("preview").classList.contains("hidden"))$("preview").innerHTML=mdToHtml(ta.value)});
+ const up=(accept,done)=>{const f=$("fileIn");f.accept=accept;f.value="";f.onchange=async()=>{const file=f.files[0];if(!file)return;try{const r=await fetch(API+"/api/admin/upload",{method:"POST",headers:{Authorization:"Bearer "+getToken(),"Content-Type":file.type},body:file});const d=await r.json();if(!d.ok)throw new Error(d.error);done(d.url);setStatus("dashboardStatus","File upload हो गई।","success")}catch(e){alert(e.message)}};f.click()};
+ $("imgUp").onclick=()=>up("image/png,image/jpeg,image/webp",u=>wrap("![","]("+u+")","image"));
+ $("pdfUp").onclick=()=>up("application/pdf",u=>wrap("[","]("+u+")","PDF डाउनलोड करें"));
+ $("featUp").onclick=()=>up("image/png,image/jpeg,image/webp",u=>{$("featuredImage").value=u});
+})();
+
 (async function restoreSession() {
  const token = getToken();
  if (!token) return;
