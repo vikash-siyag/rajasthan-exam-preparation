@@ -52,6 +52,9 @@ export async function onRequest(context) {
     }
 
     const p = data.post;
+    if (p.locked) {
+      return new Response(`<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(p.title)}</title><link rel="stylesheet" href="/assets/theme.css"></head><body><main class="app" style="padding:28px;text-align:center"><h1>${esc(p.title)}</h1><p>🔒 यह chapter सिर्फ़ कोर्स खरीदने वाले विद्यार्थियों के लिए है।</p><p><a class="btn" href="/">ऐप में खोलें</a></p></main></body></html>`, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
     const title = p.seo_title || p.title;
     const description = p.seo_description || p.excerpt || p.title;
     const canonical = /^https:\/\//.test(meta.canonical_url || "") ? meta.canonical_url : SITE + "/" + encodeURIComponent(p.slug) + "/";
