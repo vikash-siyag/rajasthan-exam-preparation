@@ -24,3 +24,16 @@ R2 file uploads (enable R2 in dashboard first; materials use https links for now
 - Redeploy Worker: `npx wrangler deploy` (new: /api/student/profile, /api/student/password, /api/payments/coupon-check, /api/admin/quizzes/:id/import, /api/admin/coupons list/toggle/delete, posts/:id/meta).
 - Admin: /admin/posts.html (Posts Manager), /admin/quiz.html -> Quizzes (file se test), Coupons tab.
 - Image upload buttons need R2 enabled + FILES binding (see earlier notes). Without R2 they show an error; paste an https image URL instead.
+
+## Update 6 (Quiz vs Test format, question editing)
+- DB: `database/migrations/005_quiz_mode.sql` is ALREADY applied. Do not run again.
+- Redeploy Worker: `npx wrangler deploy` (new: /api/quiz/check, /api/admin/sections, mode setting).
+- Admin -> Quizzes -> Settings -> Format: "Test" (result baad me) or "Quiz" (option chunte hi sahi/galat + explanation).
+- Admin -> Questions: Section filter + Edit; Edit also available (✏️) inside "Questions चुनें".
+
+## Update 7 (paid/free tests & series, lock/unlock content, per-question timer, time-based ranking, question stats, HTML post import, students manager)
+- DB: `database/migrations/006_lock_timer_rank.sql` is ALREADY applied. Do not run again.
+- Redeploy Worker: `npx wrangler deploy`. Pages deploys from GitHub automatically.
+- Admin -> Quizzes -> Settings: Price (0 = free), per-question seconds. Admin -> Courses: kind "series" = Test Series; "Content" button = lock/unlock each test, PDF, post.
+- Admin -> Students: add / edit / deactivate / delete students, reset password, give or remove course/test access.
+- Admin -> Posts Manager: "HTML file import", "Clean structure", Free/Locked chapter checkbox.
