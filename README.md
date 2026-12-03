@@ -30,3 +30,6 @@ This is a foundation, not a production-ready paid course platform. Authenticatio
 
 ## Update 30 Nov 2026
 Added: student register/login, server-scored quiz engine (/quiz/), admin Quiz Manager (/admin/quiz.html) with CSV/XLSX import, leaderboard, products/coupons/Razorpay webhook API, security headers, robots.txt, PWA, legal pages. See DEPLOY.md.
+
+## Update 9 - OMR Answer Matching & Result Prediction
+Admin: `/admin/omr.html` - Student: `/omr/`. Exams, shifts, paper series (code + symbol + first-page preview), CSV/JSON answer keys, configurable marking (incl. fractional negative, Option E, blank rules), server-side scoring, one-time locked submission, subject analysis, ranks, normalization, PDF/JPG export, audit log. See DEPLOY.md > Update 9.

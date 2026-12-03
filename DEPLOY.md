@@ -43,3 +43,42 @@ R2 file uploads (enable R2 in dashboard first; materials use https links for now
 - Redeploy Worker: `npx wrangler deploy`. Upload all files to GitHub (Pages auto-deploys).
 - Subscription: Razorpay Dashboard -> enable Subscriptions. Admin -> Quiz Manager -> Subscription: set price (creates a monthly plan). In Razorpay Webhooks also select: subscription.activated, subscription.charged, subscription.cancelled, subscription.halted, subscription.completed.
 - Admin home (/admin/) is now a dashboard. Old post screen is kept as /admin/legacy-posts.html (backup, can be deleted).
+
+## Update 9 - OMR Answer Matching & Result Prediction (review first, then deploy)
+
+**New files:** `database/migrations/008_omr_system.sql`, `database/rollback/008_omr_system_down.sql`, `worker/omr.js`, `worker/omr-student.js`, `worker/omr-admin.js`, `worker/omr-score.js`, `worker/omr-import.js`, `admin/omr.html`, `omr/index.html`, `assets/omr-export.js`, `assets/omr-key-template.csv|json`, `tests/*`.
+**Edited (small):** `worker/index.js` (mounts the OMR router *before* the old router; every other route is untouched), `admin/index.html` (one hub tile), `wrangler.toml`/`.env.example` (comments only).
+Existing tables/migrations are NOT modified; the OMR system only adds `omr_*` tables.
+
+### 0. Back up first
+```
+npx wrangler d1 export rajasthan-exam-db --remote --output=backup-before-omr.sql
+```
+### 1. Migration (run ONCE - never re-run 001-007)
+```
+npx wrangler d1 execute rajasthan-exam-db --remote --file=database/migrations/008_omr_system.sql
+```
+Rollback (deletes only OMR data): `npx wrangler d1 execute rajasthan-exam-db --remote --file=database/rollback/008_omr_system_down.sql`
+### 2. Secret (mandatory)
+```
+npx wrangler secret put OMR_HASH_SECRET      # 16+ random characters; keep it safe, never change it later
+```
+### 3. R2 (needed ONLY for PDF/preview/admit-card upload)
+Create the bucket and bind it as `FILES` (see `wrangler.toml` comments). Without R2 everything else works, but the admin page shows "R2 not configured" and uploads return a clear 503 - nothing pretends to work.
+### 4. Deploy
+Worker: `npx wrangler deploy`   -   Pages: push to GitHub (auto-deploys). 
+### 5. Admin setup (no code editing)
+1. `/admin/omr.html` > **New exam** (questions, marks, negative e.g. `1/3`, Option E rules, qualification %, visibility ...).
+2. Add **Shifts**, then **Series** (code + symbol) inside each shift.
+3. Per series: **Upload PDF** (page 1 is auto-extracted as the preview) or **Preview image**; **Import key** (CSV/JSON, template links inside) - validate, then import.
+4. **Validate** shows problems; **Publish (open)** is refused until every series has a complete, mapped key.
+5. Approve students in **Verification Queue**; after the official result use **Normalization**; use **Rescore all** after any key/scheme change.
+Student page: `https://rajasthan-exam-preparation.pages.dev/omr/`
+### 6. Tests (Node 22+)
+```
+node --test tests/omr-score.test.mjs tests/omr-api.test.mjs tests/omr-export.test.mjs
+```
+### Notes
+* Identity: self-declared details + admin review against the admit card. No RSSB site/CAPTCHA is touched. Raw application number/DOB are never stored (HMAC hashes + last 4 digits only).
+* One submission per student is enforced by DB UNIQUE constraints (user, application hash, roll hash, idempotency key) + atomic batch.
+* All ranks/qualification are labelled *predicted / unofficial*.

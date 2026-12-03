@@ -1,0 +1,26 @@
+# OMR Answer Matching & Result Prediction - Delivery & Test Report (review before production)
+
+Nothing was deployed. Review, then follow DEPLOY.md > "Update 9".
+
+## Changed files
+Edited: `worker/index.js` (mount OMR router first; all old routes untouched), `admin/index.html` (1 hub tile), `wrangler.toml`, `.env.example`, `DEPLOY.md`, `README.md` (comments/docs only).
+New: `database/migrations/008_omr_system.sql`, `database/rollback/008_omr_system_down.sql`, `worker/omr.js`, `worker/omr-student.js`, `worker/omr-admin.js`, `worker/omr-score.js`, `worker/omr-import.js`, `admin/omr.html`, `omr/index.html`, `assets/omr-export.js`, `assets/omr-key-template.csv`, `assets/omr-key-template.json`, `tests/*`.
+Existing migrations/tables untouched. Existing `exams`/`audit_logs` tables are NOT reused (name clash) - all new tables are `omr_*`.
+
+## Implemented (working, tested)
+Exam CRUD with every marking rule configurable (total Q, max marks, +marks, negative as fraction like 1/3, unattempted marks, Option E marks, "penalty per blank beyond N" rule, qualification % and basis raw/normalized/final, visibility, tie policy, export options) - Shifts - Series (code + symbol) - CSV/JSON key import with dry-run validation (missing/duplicate qno, invalid answers, missing key, wrong series_code, missing/unknown subject, extra numbers) - key version history + audit - publish blocked until every series is complete - per-series question order/numbering (never shared) - bonus/cancelled/multi-answer questions - server-side scoring (E vs blank vs wrong distinct) - subject stats - one-time submission (DB UNIQUE on user, application hash, roll hash, idempotency key; atomic batch; retry/double-click safe) - draft autosave, paper confirmation gate - answer key never sent to students before/at entry - verification queue (hashed identifiers, admin re-types details, server compares hashes) - private proof upload - shift/series/overall leaderboards + ranks (shared or earliest-wins), masked names - normalization preview/apply/revert (raw preserved, audit) - chunked rescore - admin analysis, submissions search/export CSV, duplicate report, invalidate/restore, audit log - student result dashboard, answer comparison, real PDF + JPG download (no sensitive data) - mobile-first student UI.
+
+## Tests run
+* `node --test tests/omr-score.test.mjs tests/omr-api.test.mjs tests/omr-export.test.mjs` -> 38/38 pass (scoring rules, import validation, auth/roles, publish gate, upload magic-bytes, verification & duplicate blocking, series->key mapping, exact question order, no key leakage, idempotent submit incl. 6 parallel requests, DB constraints, ranks, normalization, rescore, visibility, closed exam, rate limit, PDF structure).
+* Real Chromium (Playwright, 390x844 mobile) end-to-end against the real worker code: verify -> admin approve -> shift -> series -> preview image -> confirm -> answer entry -> review -> confirmation modal (button disabled until tick) -> double-click submit (exactly 1 record) -> result -> PDF + JPG downloads (PDF validated with poppler, JPG visually checked) -> comparison -> leaderboard; admin pages load, edit form, import validation errors, all tabs. No page errors.
+
+## NOT verified / limitations (be aware)
+* Tests ran on node:sqlite + a D1 shim and a fake R2, **not on real Cloudflare D1/R2/Workers**. Run the migration and a smoke test on a staging/preview database first.
+* Only 10-question exams were exercised; the 150-question path uses the same code (json_each batch inserts) but was not run.
+* Admin first-page extraction needs pdf.js from cdnjs in the admin's browser (fallback: upload preview image). Not exercised here (no internet in the test box).
+* R2 must be configured by you for uploads; without it uploads return a clear 503.
+* Identity verification is manual (no official RSSB API is used). Auto-approve mode exists but is unverified self-declaration.
+* A student's submission can never be deleted/reset by design (only invalidated). Add a deliberate admin "grant retake" only if you want to relax rule 9.
+* Admin page is desktop-first; wide tables scroll horizontally on phones. Rescore is chunked (10/request) for D1 per-request limits - the UI loops automatically.
+* Not tested on real Android devices, under load, or with Hindi PDF fonts beyond the Hind web font.
+* `wrangler deploy` replaces dashboard-only bindings: see the R2 warning in wrangler.toml.
