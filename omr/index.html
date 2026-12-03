@@ -1,1 +1,155 @@
+<!doctype html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#8E2A3B">
+<title>OMR Answer Matching &amp; Result Prediction | Rajasthan Exam Preparation</title>
+<link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;500;600&family=Rajdhani:wght@600;700&family=Yatra+One&display=swap" rel="stylesheet"><link rel="stylesheet" href="/assets/theme.css">
+<style>
+.stp{display:flex;gap:4px;margin:0 0 14px;overflow-x:auto}.stp span{flex:1;min-width:58px;text-align:center;font-size:11.5px;padding:6px 2px;border-radius:4px;background:var(--sand);color:var(--soft);font-family:Rajdhani,sans-serif;font-weight:700;letter-spacing:.04em}.stp .on{background:var(--maroon);color:#fff}.stp .dn{background:var(--good);color:#fff}
+.btn{min-height:44px}.btn.big{width:100%;margin-top:10px}.btn.no{background:#fff;color:var(--bad);border:2px solid var(--bad)}.btn.yes{background:var(--good)}.btn[disabled]{opacity:.45;cursor:not-allowed}
+.sr{display:flex;align-items:center;gap:14px;background:#fff;border:1.5px solid var(--line);border-radius:8px;padding:14px;margin-bottom:10px;cursor:pointer;width:100%;text-align:left;font:inherit;min-height:56px}.sr .sym{font-size:34px;min-width:44px;text-align:center}.sr b{font-family:Rajdhani,sans-serif;font-size:21px}
+.pv{width:100%;border:2px solid var(--line);border-radius:6px;background:#fff;display:block}.warn{background:#fff6e0;border:1px solid var(--gold);border-radius:6px;padding:10px 12px;font-size:14px;margin:10px 0}
+.qc{background:#fff;border:1.5px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:9px}.qc.has{border-color:var(--good)}.qc.e{border-color:var(--gold)}.qc.cx{opacity:.55}
+.qc .qh{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.qc .qh b{font-family:Rajdhani,sans-serif;font-size:18px;color:var(--maroon-d)}.qt2{white-space:pre-wrap;font-weight:600;line-height:1.6;margin-bottom:8px}
+.bub{display:flex;gap:10px;flex-wrap:wrap}.bub button{min-width:54px;height:50px;border-radius:25px;border:2px solid var(--soft);background:#fff;font-family:Rajdhani,sans-serif;font-weight:700;font-size:20px;cursor:pointer}.bub button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}.bub button.e[aria-pressed=true]{background:var(--gold);border-color:var(--gold);color:#000}
+.bub.txt{flex-direction:column}.bub.txt button{border-radius:8px;height:auto;min-height:46px;text-align:left;padding:8px 12px;font:600 15px Hind,sans-serif;display:flex;gap:10px;align-items:center;width:100%}.bub.txt button b{font-family:Rajdhani,sans-serif;font-size:19px;min-width:22px}
+.topb{position:sticky;top:0;z-index:6;background:var(--ink);color:#fff;padding:8px 12px;font-size:13.5px;display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}.topb button{background:rgba(255,255,255,.15);color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:999px;padding:6px 12px;font:inherit;cursor:pointer;min-height:34px}
+.nbar{position:fixed;left:0;right:0;bottom:0;max-width:640px;margin:0 auto;background:var(--paper);border-top:1px solid var(--line);padding:10px 12px;display:flex;gap:8px;justify-content:space-between;z-index:5}.nbar .btn{flex:1;padding:10px 6px}
+.pal2{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:7px}.pal2 button{height:44px;border-radius:6px;border:1px solid var(--line);background:#e6e2d8;font:700 15px Rajdhani,sans-serif;cursor:pointer}.pal2 .a{background:var(--good);color:#fff}.pal2 .e{background:var(--gold)}
+.md{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:30;display:flex;align-items:center;justify-content:center;padding:14px}.md>div{background:#fff;border-radius:10px;max-width:520px;width:100%;max-height:92vh;overflow:auto;padding:18px;border-top:6px solid var(--bad)}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:14.5px;margin:10px 0}.kv span{color:var(--soft)}.kv b{text-align:right}
+.big-s{font-family:Rajdhani,sans-serif;font-size:54px;font-weight:700;color:var(--maroon);line-height:1}.tb{width:100%;border-collapse:collapse;font-size:13.5px}.tb th,.tb td{padding:7px 5px;border-bottom:1px solid var(--line);text-align:right}.tb th:first-child,.tb td:first-child{text-align:left}.tbw{overflow-x:auto}
+.ok-r{color:var(--good);font-weight:700}.bad-r{color:var(--bad);font-weight:700}.pgn{display:flex;justify-content:space-between;align-items:center;margin-top:8px}.tag{display:inline-block;background:var(--sand);border-radius:999px;padding:2px 10px;font-size:12px;margin:2px}.lnk{background:none;border:0;color:var(--maroon);text-decoration:underline;cursor:pointer;font:inherit;padding:6px 0}
+</style></head>
+<body><div class="app"><div class="hd"><div class="hd-top"><div><p class="eyebrow">OMR Matching</p><p class="ttl">Result Prediction</p></div><div><a class="pill" href="/" style="text-decoration:none">Home</a> <button class="pill" id="out" style="display:none">Logout</button></div></div></div><div class="bd" id="v"><noscript>JavaScript required.</noscript></div></div>
+<script src="/assets/omr-export.js" defer></script>
+<script>
+const API="https://rajasthan-exam-preparation-api.vsiyag2.workers.dev",TK="rep_student",v=document.getElementById("v"),out=document.getElementById("out");
+const el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a){if(k==="on")for(const ev in a.on)e.addEventListener(ev,a.on[ev]);else if(k==="class")e.className=a[k];else if(a[k]!=null&&a[k]!==false)e.setAttribute(k,a[k])}c.flat(9).forEach(x=>x!=null&&x!==false&&e.append(x instanceof Node?x:document.createTextNode(x)));return e};
+const show=(...n)=>{v.replaceChildren(...n.flat(9).filter(Boolean));window.scrollTo(0,0)};
+let tok=localStorage.getItem(TK)||"";
+async function raw(path,opts={}){const h={...(opts.headers||{})};if(tok)h.Authorization="Bearer "+tok;if(opts.json!==undefined){h["Content-Type"]="application/json";opts.body=JSON.stringify(opts.json)}return fetch(API+path,{method:opts.method||"GET",headers:h,body:opts.body})}
+async function api(path,opts={}){let r;try{r=await raw(path,opts)}catch{throw Object.assign(new Error("Network problem. Check your internet and try again."),{net:true})}
+ const d=await r.json().catch(()=>({ok:false,error:"Unexpected server response"}));if(r.status===401&&tok){tok="";localStorage.removeItem(TK);loginView("Session expired. Please login again.");throw Object.assign(new Error("auth"),{auth:true})}
+ if(!d.ok)throw Object.assign(new Error(d.error||"Error"),{status:r.status,data:d});return d}
+const fail=(e,box)=>{if(e.auth)return;box.textContent=e.message};
+const steps=["Verify","Shift","Paper","Answers","Submit","Result"];
+const stepper=i=>el("div",{class:"stp"},steps.map((s,k)=>el("span",{class:k<i?"dn":k===i?"on":""},(k+1)+". "+s)));
+const n2=x=>x===null||x===undefined?"-":Math.round(x*100)/100;
+out.onclick=async()=>{try{await raw("/api/student/logout",{method:"POST"})}catch{}tok="";localStorage.removeItem(TK);localStorage.removeItem("rep_name");loginView()};
 
+function loginView(msg){out.style.display="none";const e=el("input",{type:"email",placeholder:"Email",autocomplete:"username"}),p=el("input",{type:"password",placeholder:"Password",autocomplete:"current-password"}),err=el("p",{class:"err"},msg||"");
+ const go=async()=>{err.textContent="";try{const r=await api("/api/student/login",{method:"POST",json:{email:e.value.trim(),password:p.value}});tok=r.token;localStorage.setItem(TK,tok);if(r.student&&r.student.name)localStorage.setItem("rep_name",r.student.name);home()}catch(x){fail(x,err)}};
+ p.addEventListener("keydown",k=>{if(k.key==="Enter")go()});
+ show(el("div",{class:"card"},el("h2",{style:"margin-top:0"},"Login to continue"),el("p",{class:"muted"},"OMR matching के लिए Student account ज़रूरी है (Guest नहीं)."),e,p,err,el("button",{class:"btn big",on:{click:go}},"Login"),el("p",{},"New here? ",el("a",{href:"/"},"Create a student account on the main site"),", then return to this page.")))}
+
+async function home(){out.style.display="";show(el("p",{class:"muted"},"Loading…"));
+ try{const d=await api("/api/omr/exams");show(el("h2",{class:"sec",style:"margin-top:0"},"Choose Examination"),
+  el("p",{class:"muted"},"Predicted results are unofficial. Each student gets only ONE final submission per exam."),
+  d.exams.length?d.exams.map(e=>el("button",{class:"sr",on:{click:()=>exam(e.id)}},el("div",{class:"sym"},e.submission_id?"✅":"📝"),el("div",{},el("b",{},e.name),el("div",{class:"muted",style:"font-style:normal"},[e.exam_date||"",e.status==="closed"?"· Submissions closed":"",e.submission_id?"· Submitted":e.verification?"· Verification: "+e.verification.status:""].join(" ")))))
+  :el("div",{class:"card"},"No examination is open right now. Please check back later."))}catch(x){if(!x.auth)show(el("p",{class:"err"},x.message))}}
+
+async function exam(id){show(el("p",{class:"muted"},"Loading…"));
+ try{const d=await api("/api/omr/exams/"+id),e=d.exam;
+  if(d.submission_id)return result(id);
+  if(e.status!=="open")return show(back(),el("div",{class:"card"},"Submissions are closed for this exam."));
+  const vr=d.verification;
+  if(!vr||vr.status==="rejected")return verifyView(e,vr);
+  if(vr.status==="pending")return pendingView(e,vr);
+  if(d.draft&&d.draft.confirmed)return sheet(id);
+  shifts(e,d.shifts)}catch(x){if(!x.auth)show(back(),el("p",{class:"err"},x.message))}}
+const back=()=>el("button",{class:"lnk",on:{click:home}},"← All examinations");
+const examHead=e=>el("div",{class:"card"},el("b",{style:"font-size:17px"},e.name),el("div",{class:"meta"},el("span",{},e.total_questions+" questions"),el("span",{},e.max_marks+" marks"),el("span",{},e.duration_minutes+" min"),el("span",{},"Correct +"+e.marking.correct),el("span",{},"Wrong −"+e.marking.negative),e.marking.has_option_e?el("span",{},"Option E: "+e.marking.e_marks):null),e.instructions?el("p",{style:"white-space:pre-wrap;font-size:14px"},e.instructions):null);
+
+function verifyView(e,old){const f={};const inp=(k,ph,t="text",ac)=>(f[k]=el("input",{type:t,placeholder:ph,autocomplete:ac||"off","aria-label":ph}));
+ const err=el("p",{class:"err"});inp("application_no","RSSB Application Number *");inp("dob","Date of birth *","date");inp("name","Name (as on admit card) *","text","name");inp("roll_no","Roll number (if available)");
+ const go=async b=>{err.textContent="";b.disabled=true;try{await api("/api/omr/exams/"+e.id+"/verify",{method:"POST",json:Object.fromEntries(Object.keys(f).map(k=>[k,f[k].value]))});exam(e.id)}catch(x){fail(x,err)}b.disabled=false};
+ const btn=el("button",{class:"btn big",on:{click:()=>go(btn)}},"Submit for verification");
+ show(back(),stepper(0),examHead(e),el("div",{class:"card"},el("h2",{style:"margin-top:0"},"Verify your identity"),old&&old.note?el("div",{class:"warn"},"Previous request rejected: "+old.note):null,
+  el("p",{class:"muted"},"This is a self-declaration reviewed by the admin. Your application number and date of birth are stored only as a secure hash (never in plain text). We do not access the RSSB website."),
+  f.application_no,el("label",{},"Date of birth"),f.dob,f.name,f.roll_no,err,btn))}
+
+function pendingView(e,vr){const msg=el("p",{}),fi=el("input",{type:"file",accept:"image/jpeg,image/png,application/pdf"});
+ const up=async()=>{if(!fi.files[0])return;const fd=new FormData();fd.set("file",fi.files[0]);msg.className="";msg.textContent="Uploading…";try{const r=await raw("/api/omr/verifications/"+vr.id+"/proof",{method:"POST",body:fd});const d=await r.json();if(!d.ok)throw new Error(d.error);msg.className="okk";msg.textContent="Uploaded. The admin will review it."}catch(x){msg.className="err";msg.textContent=x.message}};
+ show(back(),stepper(0),examHead(e),el("div",{class:"card"},el("h2",{style:"margin-top:0"},"⏳ Verification pending"),el("p",{},"Name: ",el("b",{},vr.name)," · Application ending ",el("b",{},"…"+vr.app_last4)),el("p",{},"The admin will review your request. Once approved you can continue."),
+  el("p",{class:"muted"},"Optional: upload your admit card (JPG/PNG/PDF, max 5 MB) to speed up approval. It is stored privately and visible only to the admin."),fi,el("button",{class:"btn big gh",on:{click:up}},"Upload admit card"),msg,el("button",{class:"btn big",on:{click:()=>exam(e.id)}},"Check status")))}
+
+function shifts(e,list){show(back(),stepper(1),examHead(e),el("h2",{class:"sec"},"Select your exam shift"),list.length?list.map(s=>el("button",{class:"sr",on:{click:()=>series(e,s)}},el("div",{class:"sym"},"🕘"),el("div",{},el("b",{},s.name),s.shift_date?el("div",{class:"muted"},s.shift_date):null))):el("div",{class:"card"},"No shifts configured yet."))}
+
+async function series(e,s){show(el("p",{class:"muted"},"Loading…"));try{const d=await api("/api/omr/exams/"+e.id+"/shifts/"+s.id+"/series");
+ show(el("button",{class:"lnk",on:{click:()=>exam(e.id)}},"← Change shift"),stepper(2),el("h2",{class:"sec",style:"margin-top:0"},s.name+" — select your paper series"),el("p",{class:"muted"},"Look at the series code and symbol printed on your question paper booklet."),
+  d.series.length?d.series.map(x=>el("button",{class:"sr",on:{click:()=>preview(e,s,x)}},el("div",{class:"sym"},x.symbol||"📄"),el("div",{},el("b",{},"Series "+x.code),el("div",{class:"muted"},x.has_preview?"First-page preview available":"No preview uploaded")))):el("div",{class:"card"},"No paper series available for this shift yet."))}catch(x){if(!x.auth)show(back(),el("p",{class:"err"},x.message))}}
+
+async function blobURL(path){const r=await raw(path);if(!r.ok)throw new Error("Could not load file");return URL.createObjectURL(await r.blob())}
+async function preview(e,s,x){const img=el("img",{class:"pv",alt:"First page of question paper, series "+x.code}),err=el("p",{class:"err"});
+ if(x.has_preview)blobURL("/api/omr/preview/"+x.id).then(u=>img.src=u).catch(()=>err.textContent="Preview could not be loaded.");
+ const conf=async yes=>{err.textContent="";try{if(!yes){await api("/api/omr/exams/"+e.id+"/confirm-paper",{method:"POST",json:{confirmed:false}});return series(e,s)}await api("/api/omr/exams/"+e.id+"/confirm-paper",{method:"POST",json:{confirmed:true,shift_id:s.id,series_id:x.id}});sheet(e.id)}catch(z){fail(z,err)}};
+ show(el("button",{class:"lnk",on:{click:()=>series(e,s)}},"← Other series"),stepper(2),el("div",{class:"card"},el("div",{style:"display:flex;gap:12px;align-items:center"},el("div",{class:"sym",style:"font-size:42px"},x.symbol||"📄"),el("div",{},el("b",{style:"font-size:22px;font-family:Rajdhani,sans-serif"},"Series "+x.code),el("div",{class:"muted"},s.name)))),
+  x.has_preview?img:el("div",{class:"warn"},"The admin has not uploaded a first-page preview for this series. Match the series code and symbol printed on your booklet."),
+  x.has_pdf?el("button",{class:"lnk",on:{click:async()=>{try{window.open(await blobURL("/api/omr/paper/"+x.id),"_blank")}catch{err.textContent="Could not open the paper PDF."}}}},"Open full question paper (PDF)"):null,
+  el("div",{class:"warn"},"Check the series code, the printed symbol and the first questions. This is your own confirmation, not official RSSB verification."),err,
+  el("button",{class:"btn big yes",on:{click:()=>conf(true)}},"Yes, this is my question paper. (हाँ, यही मेरा प्रश्नपत्र है)"),el("button",{class:"btn big no",on:{click:()=>conf(false)}},"No, this is not my question paper. (नहीं)"))}
+
+/* ---------- answer entry ---------- */
+async function sheet(id){show(el("p",{class:"muted"},"Loading your paper…"));
+ let d;try{d=await api("/api/omr/exams/"+id+"/sheet")}catch(x){if(x.auth)return;if(x.status===409)return exam(id);return show(back(),el("p",{class:"err"},x.message))}
+ const Q=d.questions,E=d.exam,hasE=E.marking.has_option_e,PER=10,LK="omr_draft_"+id;let ans={...d.answers};
+ if(!Object.keys(ans).length){try{ans=JSON.parse(localStorage.getItem(LK)||"{}")}catch{}}
+ let page=0,timer=null,st=el("span",{},"");const pages=Math.ceil(Q.length/PER),count=()=>Object.keys(ans).length;
+ const save=async()=>{localStorage.setItem(LK,JSON.stringify(ans));st.textContent="Saving…";try{await api("/api/omr/exams/"+id+"/draft",{method:"PUT",json:{answers:ans}});st.textContent="Saved ✓"}catch(x){st.textContent=x.status===409?"Locked":"Offline – will retry"}};
+ const later=()=>{localStorage.setItem(LK,JSON.stringify(ans));clearTimeout(timer);timer=setTimeout(save,900)};
+ const prog=el("span",{}),mark=()=>{prog.textContent="Answered "+count()+"/"+Q.length};
+ const pick=(q,o)=>{if(ans[q.qno]===o)delete ans[q.qno];else ans[q.qno]=o;mark();later();draw(true)};
+ const card=q=>{const a=ans[q.qno],hasTxt=!!(q.text||Object.values(q.options).some(x=>x&&x.length>1));const opts=Object.keys(q.options);
+  return el("div",{class:"qc"+(a==="E"?" e":a?" has":"")+(q.cancelled?" cx":""),id:"q"+q.qno},el("div",{class:"qh"},el("b",{},"Q"+q.qno),el("span",{class:"muted",style:"font-style:normal"},a?"Selected: "+a:"Not answered")),q.text?el("div",{class:"qt2"},q.text):null,
+   el("div",{class:"bub"+(hasTxt?" txt":""),role:"group","aria-label":"Options for question "+q.qno},opts.map(o=>el("button",{class:o==="E"?"e":"","aria-pressed":a===o?"true":"false","aria-label":"Option "+o,on:{click:()=>pick(q,o)}},hasTxt?[el("b",{},o),el("span",{},o==="E"?(q.options.E&&q.options.E!=="E"?q.options.E:"E – Not attempting (कोई उत्तर नहीं)"):q.options[o]||"")]:o))))};
+ const jump=()=>{const m=el("div",{class:"md"},el("div",{style:"border-top-color:var(--maroon)"},el("h3",{style:"margin-top:0"},"Jump to question"),el("div",{class:"pal2"},Q.map((q,i)=>el("button",{class:ans[q.qno]==="E"?"e":ans[q.qno]?"a":"",on:{click:()=>{page=Math.floor(i/PER);m.remove();draw(false,q.qno)}}},q.qno))),el("button",{class:"btn big gh",on:{click:()=>m.remove()}},"Close")));document.body.append(m)};
+ function draw(keep,goto){const y=window.scrollY;mark();
+  show(el("div",{class:"topb"},el("span",{},"Series "+d.series.code+" "+(d.series.symbol||"")),prog,st,el("button",{on:{click:jump}},"Jump ▦")),
+   el("div",{style:"padding:10px 12px 0"},stepper(3),hasE?el("div",{class:"warn"},"Option E = you did not want to answer. It is scored separately (E marks: "+E.marking.e_marks+"). A blank question uses the unattempted rule ("+E.marking.unattempted+"). Enter exactly what you filled on your OMR sheet."):el("div",{class:"warn"},"Enter exactly what you marked on your OMR sheet. Questions are in the same order as your paper. Tap a selected option again to clear it.")),
+   el("div",{style:"padding:0 12px 84px"},Q.slice(page*PER,page*PER+PER).map(card)),
+   el("div",{class:"nbar"},el("button",{class:"btn gh",disabled:page===0,on:{click:()=>{page--;draw()}}},"◀ Prev"),el("span",{style:"align-self:center;font-size:13px"},(page+1)+"/"+pages),el("button",{class:"btn gh",disabled:page>=pages-1,on:{click:()=>{page++;draw()}}},"Next ▶"),el("button",{class:"btn",on:{click:review}},"Review")));
+  if(goto)document.getElementById("q"+goto)?.scrollIntoView({block:"center"});else if(keep)window.scrollTo(0,y)}
+ function review(){clearTimeout(timer);save();const eN=Object.values(ans).filter(x=>x==="E").length,un=Q.filter(q=>!ans[q.qno]);
+  show(el("button",{class:"lnk",on:{click:()=>draw()}},"← Back to answers"),stepper(4),el("div",{class:"card"},el("h2",{style:"margin-top:0"},"Review your answers"),el("div",{class:"kv"},el("span",{},"Total questions"),el("b",{},Q.length),el("span",{},"Answered"),el("b",{},count()),el("span",{},"Unanswered"),el("b",{},un.length),el("span",{},"Option E selected"),el("b",{},eN)),
+   el("div",{class:"lg"},el("span",{},el("i",{style:"background:var(--good)"}),"Answered"),el("span",{},el("i",{style:"background:var(--gold)"}),"E"),el("span",{},el("i",{style:"background:#e6e2d8"}),"Blank")),
+   el("div",{class:"pal2"},Q.map((q,i)=>el("button",{class:ans[q.qno]==="E"?"e":ans[q.qno]?"a":"",on:{click:()=>{page=Math.floor(i/PER);draw(false,q.qno)}}},q.qno)))),
+   el("button",{class:"btn big",style:"background:var(--bad)",on:{click:()=>confirmModal(eN,un.length)}},"Final Submit (अंतिम सबमिट)"))}
+ function confirmModal(eN,unN){const cb=el("input",{type:"checkbox",id:"cf",style:"width:auto;margin:3px 10px 0 0"}),err=el("p",{class:"err"}),sb=el("button",{class:"btn big",disabled:true,style:"background:var(--bad)"},"Submit final answers");
+  cb.onchange=()=>sb.disabled=!cb.checked;
+  const m=el("div",{class:"md",role:"dialog","aria-modal":"true"},el("div",{},el("h2",{style:"margin-top:0;color:var(--bad)"},"⚠ Final submission"),el("div",{class:"warn",style:"font-weight:600"},"Please verify all your answers carefully against your original OMR sheet. Once you submit, you will not be able to change your answers. No second submission opportunity will be provided."),
+   el("div",{class:"kv"},el("span",{},"Examination"),el("b",{},E.name),el("span",{},"Shift"),el("b",{},d.series.shift_name),el("span",{},"Paper series"),el("b",{},d.series.code+" "+(d.series.symbol||"")),el("span",{},"Total questions"),el("b",{},Q.length),el("span",{},"Answered"),el("b",{},count()),el("span",{},"Unanswered"),el("b",{},unN),el("span",{},"Option E selected"),el("b",{},eN)),
+   el("label",{style:"display:flex;align-items:flex-start;font-size:14.5px;margin:12px 0"},cb,"I have checked all my answers against my OMR sheet. I understand that after final submission, I cannot change my answers or submit again."),err,sb,el("button",{class:"btn big gh",on:{click:()=>m.remove()}},"Go back and check")));
+  sb.onclick=async()=>{sb.disabled=true;cb.disabled=true;err.textContent="";err.className="muted";err.textContent="Submitting… please do not close this page.";
+   const IK="omr_idem_"+id;let key=localStorage.getItem(IK);if(!key){key="k"+(crypto.randomUUID?crypto.randomUUID().replace(/-/g,""):Date.now()+""+Math.random().toString(36).slice(2,12));localStorage.setItem(IK,key)}
+   try{await api("/api/omr/exams/"+id+"/draft",{method:"PUT",json:{answers:ans}}).catch(()=>{});let r,tries=0;
+    for(;;){try{r=await api("/api/omr/exams/"+id+"/submit",{method:"POST",json:{series_id:d.series.id,answers:ans,confirmed:true,idempotency_key:key}});break}catch(x){if(x.net&&++tries<4){err.textContent="Network problem, retrying safely ("+tries+"/3)…";await new Promise(z=>setTimeout(z,1500*tries));continue}throw x}}
+    localStorage.removeItem(LK);m.remove();done(id,r.submission)}catch(x){if(x.auth)return;err.className="err";err.textContent=x.message+(x.net?" Your answers are safe — tap Submit again; a retry can never create a second submission.":"");if(x.status===409){m.remove();return exam(id)}sb.disabled=false;cb.disabled=false}};
+  document.body.append(m)}
+ draw();
+ window.onbeforeunload=null}
+
+function done(id,s){show(el("div",{class:"card",style:"text-align:center"},el("div",{style:"font-size:54px"},"✅"),el("h2",{},"Final submission successful"),el("p",{},"Your answers are locked. No further changes or second submission are possible."),el("div",{class:"kv",style:"text-align:left"},el("span",{},"Submission ID"),el("b",{},s.id),el("span",{},"Submitted at"),el("b",{},new Date(s.submitted_at).toLocaleString("en-IN"))),el("button",{class:"btn big",on:{click:()=>result(id)}},"View my predicted result")))}
+
+/* ---------- result dashboard ---------- */
+async function result(id){show(el("p",{class:"muted"},"Loading result…"));
+ try{const r=await api("/api/omr/exams/"+id+"/result");
+  if(!r.visible)return show(back(),el("div",{class:"card",style:"text-align:center"},el("div",{style:"font-size:46px"},"🔒"),el("h2",{},"Submission received"),el("p",{},"Submission ID: ",el("b",{},r.submission_id)),el("p",{class:"muted"},r.message||"Results are not published yet.")));
+  const S=r.summary,E=r.exam,box=el("div"),msg=el("p",{class:"muted"});
+  const dl=async t=>{msg.className="muted";msg.textContent="Preparing "+t.toUpperCase()+"…";try{if(!window.REPExport)throw new Error("Export library not loaded yet. Try again.");const cv=await REPExport.renderCard(r),nm="OMR-Result-"+r.submission_id;REPExport.save(t==="pdf"?REPExport.toPDF(cv,E.name+" result"):await REPExport.toJPEG(cv),nm+"."+(t==="pdf"?"pdf":"jpg"));msg.className="okk";msg.textContent="Downloaded."}catch(x){msg.className="err";msg.textContent=x.message}};
+  show(back(),stepper(5),el("div",{class:"warn"},r.notice),
+   el("div",{class:"card"},el("b",{style:"font-size:17px"},E.name),el("div",{class:"meta"},el("span",{},E.exam_date||""),el("span",{},r.shift||""),el("span",{},"Series "+(r.series?r.series.code+" "+(r.series.symbol||""):"")),el("span",{},"ID "+r.submission_id)),
+    el("div",{style:"display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap"},el("div",{class:"big-s"},n2(S.final_score)),el("div",{style:"padding-bottom:6px"},"/ "+n2(S.max_marks)+" · "+n2(S.percentage)+"%")),
+    el("p",{},el("b",{class:S.qualified?"ok-r":"bad-r"},S.qualified?"Predicted: QUALIFIED":"Predicted: NOT QUALIFIED")," (cut-off "+S.qualify_percent+"% on "+S.qualify_basis+" score — unofficial)"),!r.submission_valid?el("p",{class:"err"},"This submission was marked invalid by the admin and is excluded from ranks."):null),
+   el("div",{class:"card"},el("h3",{style:"margin-top:0"},"Score summary"),el("div",{class:"kv"},[["Total questions",S.total_questions],["Correct",S.correct],["Incorrect",S.wrong],["Unattempted",S.unattempted],["Option E",S.option_e],["Positive marks","+"+n2(S.positive_marks)],["Negative marks","−"+n2(S.negative_marks)],["Raw score",n2(S.raw_score)],["Normalization",S.normalization_applied?n2(S.normalization_marks):"Not applied"],["Normalized score",n2(S.normalized_score)],["Final score",n2(S.final_score)]].flatMap(([a,b])=>[el("span",{},a),el("b",{},b)]))),
+   r.ranks?el("div",{class:"card"},el("h3",{style:"margin-top:0"},"Rank — "+r.ranks.label),el("div",{class:"kv"},el("span",{},"Shift rank"),el("b",{},r.ranks.shift.rank+" / "+r.ranks.shift.participants),el("span",{},"Overall rank"),el("b",{},r.ranks.overall.rank+" / "+r.ranks.overall.participants),el("span",{},"Highest (overall)"),el("b",{},n2(r.ranks.overall.highest)),el("span",{},"Average (overall)"),el("b",{},n2(r.ranks.overall.average))),el("p",{class:"muted"},r.ranks.tie_policy==="earliest"?"Ties are broken by earlier submission time.":"Equal scores share the same rank.")):null,
+   r.subjects.length?el("div",{class:"card"},el("h3",{style:"margin-top:0"},"Subject-wise performance"),el("div",{class:"tbw"},el("table",{class:"tb"},el("tr",{},["Subject","Qs","Tried","Right","Wrong","Skip","E","Acc%","Marks"].map(h=>el("th",{},h))),r.subjects.map(s=>el("tr",{},el("td",{},s.name),el("td",{},s.total),el("td",{},s.attempted),el("td",{},s.correct),el("td",{},s.wrong),el("td",{},s.blank),el("td",{},s.e_count),el("td",{},s.accuracy),el("td",{},n2(s.marks)+"/"+n2(s.max_marks))))))):null,
+   el("div",{class:"card"},el("h3",{style:"margin-top:0"},"Download result"),el("div",{style:"display:flex;gap:8px"},el("button",{class:"btn",style:"flex:1",on:{click:()=>dl("pdf")}},"⬇ PDF"),el("button",{class:"btn",style:"flex:1",on:{click:()=>dl("jpg")}},"⬇ JPG")),msg,el("p",{class:"muted"},"Downloads exclude your application number and date of birth.")),
+   r.answers_visible?el("div",{class:"card"},el("h3",{style:"margin-top:0"},"Answer comparison"),el("button",{class:"btn gh",on:{click:()=>compare(id,box)}},"Show question-wise comparison"),box):null,
+   r.ranks?el("div",{class:"card"},el("h3",{style:"margin-top:0"},"Leaderboard"),el("div",{id:"lb"}),el("div",{style:"display:flex;gap:6px;margin-top:6px"},el("button",{class:"btn gh",on:{click:()=>lb(id,"overall",1,r)}},"Overall"),el("button",{class:"btn gh",on:{click:()=>lb(id,"shift",1,r)}},"My shift"))):null);
+  if(r.ranks)lb(id,"overall",1,r)}catch(x){if(!x.auth)show(back(),el("p",{class:"err"},x.message))}}
+async function compare(id,box){box.replaceChildren(el("p",{class:"muted"},"Loading…"));try{const d=await api("/api/omr/exams/"+id+"/result/answers");let f="all";
+ const draw=()=>box.replaceChildren(el("div",{style:"margin:8px 0"},["all","correct","wrong","unattempted","option_e"].map(k=>el("button",{class:"chip",style:f===k?"background:var(--maroon);color:#fff":"",on:{click:()=>{f=k;draw()}}},k))),el("div",{class:"tbw"},el("table",{class:"tb"},el("tr",{},["Q","Yours","Correct","Result","Marks"].map(h=>el("th",{},h))),d.answers.filter(a=>f==="all"||a.result===f).map(a=>el("tr",{},el("td",{},a.qno),el("td",{},a.selected||"–"),el("td",{},a.correct||"–"),el("td",{class:a.result==="correct"?"ok-r":a.result==="wrong"?"bad-r":""},a.result),el("td",{},n2(a.marks)))))));draw()}catch(x){box.replaceChildren(el("p",{class:"err"},x.message))}}
+async function lb(id,scope,page,r){const t=document.getElementById("lb");if(!t)return;try{let q="?scope="+scope+"&page="+page;if(scope==="shift"&&r)q+="&shift_id="+r.shift_id;
+const d=await api("/api/omr/exams/"+id+"/leaderboard"+q);
+ t.replaceChildren(el("p",{class:"muted"},d.label+" · "+d.participants+" participants · highest "+n2(d.highest)+" · average "+n2(d.average)),el("div",{class:"tbw"},el("table",{class:"tb"},el("tr",{},["#","Name","Series","Score"].map(h=>el("th",{},h))),d.rows.map(x=>el("tr",{style:x.you?"background:#fff6e0;font-weight:700":""},el("td",{},x.rank),el("td",{},x.name+(x.you?" (you)":"")),el("td",{},(x.symbol||"")+" "+x.series),el("td",{},n2(x.score)))))),
+  el("div",{class:"pgn"},el("button",{class:"btn gh",disabled:page<=1,on:{click:()=>lb(id,scope,page-1,r)}},"◀"),el("span",{},page+" / "+d.pages),el("button",{class:"btn gh",disabled:page>=d.pages,on:{click:()=>lb(id,scope,page+1,r)}},"▶")))}catch(x){t.replaceChildren(el("p",{class:"err"},x.message))}}
+if(tok){out.style.display="";home()}else loginView();
+</script></body></html>
