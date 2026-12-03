@@ -37,3 +37,9 @@ R2 file uploads (enable R2 in dashboard first; materials use https links for now
 - Admin -> Quizzes -> Settings: Price (0 = free), per-question seconds. Admin -> Courses: kind "series" = Test Series; "Content" button = lock/unlock each test, PDF, post.
 - Admin -> Students: add / edit / deactivate / delete students, reset password, give or remove course/test access.
 - Admin -> Posts Manager: "HTML file import", "Clean structure", Free/Locked chapter checkbox.
+
+## Update 8 (guest play, sections manager, monthly subscription, EN/HI toggle, new admin dashboard)
+- DB: `database/migrations/007_guest_sections_subscription.sql` is ALREADY applied. Do not run again.
+- Redeploy Worker: `npx wrangler deploy`. Upload all files to GitHub (Pages auto-deploys).
+- Subscription: Razorpay Dashboard -> enable Subscriptions. Admin -> Quiz Manager -> Subscription: set price (creates a monthly plan). In Razorpay Webhooks also select: subscription.activated, subscription.charged, subscription.cancelled, subscription.halted, subscription.completed.
+- Admin home (/admin/) is now a dashboard. Old post screen is kept as /admin/legacy-posts.html (backup, can be deleted).
