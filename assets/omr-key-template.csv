@@ -1,0 +1,4 @@
+qno,seq,series_code,question,option_a,option_b,option_c,option_d,option_e,correct,subject,topic,status,marks,neg_marks
+1,1,D347,"Sample question text (optional)",Option A,Option B,Option C,Option D,,B,Rajasthan GK,History,active,,
+2,2,D347,,,,,,,C,Indian Polity,,active,,
+3,3,D347,,,,,,,A,General Science,,bonus,,

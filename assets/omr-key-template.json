@@ -1,0 +1,5 @@
+{"questions":[
+ {"qno":1,"seq":1,"series_code":"D347","question":"Sample question text (optional)","option_a":"Option A","option_b":"Option B","option_c":"Option C","option_d":"Option D","correct":"B","subject":"Rajasthan GK","topic":"History","status":"active"},
+ {"qno":2,"seq":2,"series_code":"D347","correct":"C","subject":"Indian Polity"},
+ {"qno":3,"seq":3,"series_code":"D347","correct":"A","subject":"General Science","status":"bonus"}
+]}
