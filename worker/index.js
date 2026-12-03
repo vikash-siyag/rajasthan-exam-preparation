@@ -1,4 +1,5 @@
 import { handle } from "./extra.js";
+import { handleOmr } from "./omr.js";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "https://rajasthan-exam-preparation.pages.dev",
@@ -573,5 +574,10 @@ const core = {
 };
 
 export default {
-  fetch: (request, env) => handle(request, env, core, { response, readBody, getAdmin, hashPassword, verifyPassword, sha256, randomHex })
+  async fetch(request, env) {
+    const helpers = { response, readBody, getAdmin, hashPassword, verifyPassword, sha256, randomHex };
+    // OMR & Result Management (/api/omr/*, /api/admin/omr/*). Returns null for every other route -> existing handlers run unchanged.
+    const omr = await handleOmr(request, env, helpers);
+    return omr || handle(request, env, core, helpers);
+  }
 };
