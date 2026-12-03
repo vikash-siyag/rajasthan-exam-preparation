@@ -1,5 +1,5 @@
 // Extra API: students, quiz engine (server-side scoring), admin quiz/import/stats, products & Razorpay.
-const OWNED = /^\/api\/(files|admin\/(students|items|sections|posts\/\d+\/meta|post-meta|upload|nodes|questions|quizzes|import|exams|materials|stats|settings|audit|products|coupons|doubts)|public\/(posts\/[^\/]+|post-meta|tree|quizzes|categories|library|exams|leaderboard|materials|settings|products)|student|quiz|payments)(\/|$)/;
+const OWNED = /^\/api\/(files|admin\/(subscription|students|items|sections|posts\/\d+\/meta|post-meta|upload|nodes|questions|quizzes|import|exams|materials|stats|settings|audit|products|coupons|doubts)|public\/(subscription|posts\/[^\/]+|post-meta|tree|quizzes|categories|library|exams|leaderboard|materials|settings|products)|student|quiz|payments)(\/|$)/;
 const SEC = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin", "X-Frame-Options": "DENY" };
 const OPTS = ["A", "B", "C", "D"];
 const now = () => new Date().toISOString();
@@ -27,11 +27,12 @@ export async function handle(request, env, core, h) {
   if (m === "OPTIONS") return secure(new Response(null, { status: 204, headers: response({}).headers }));
 
   const bearer = () => { const x = request.headers.get("Authorization") || ""; return x.startsWith("Bearer ") ? x.slice(7) : ""; };
-  const getUser = async () => { const t = bearer(); if (!t || t.length > 200) return null; return env.DB.prepare("SELECT users.id,users.name,users.email,users.phone,users.role FROM admin_sessions JOIN users ON users.id=admin_sessions.user_id WHERE admin_sessions.token_hash=? AND admin_sessions.expires_at>? AND users.is_active=1").bind(await sha256(t), now()).first(); };
+  const getUser = async () => { const t = bearer(); if (!t || t.length > 200) return null; return env.DB.prepare("SELECT users.id,users.name,users.email,users.phone,users.role,users.is_guest FROM admin_sessions JOIN users ON users.id=admin_sessions.user_id WHERE admin_sessions.token_hash=? AND admin_sessions.expires_at>? AND users.is_active=1").bind(await sha256(t), now()).first(); };
   const audit = (a, action, entity, id) => env.DB.prepare("INSERT INTO audit_logs(actor_id,action,entity,entity_id) VALUES(?,?,?,?)").bind(a.id, action, entity, String(id ?? "")).run();
   const nowS = () => now().replace("T", " ").slice(0, 19);
   const paidOf = async (catId) => { let cur = catId, g = 0; while (cur && g++ < 8) { const c = await env.DB.prepare("SELECT id,name,parent_id,price_paise,validity_days FROM categories WHERE id=?").bind(cur).first(); if (!c) return null; if (c.price_paise > 0) return { id: c.id, name: c.name, price_paise: c.price_paise, validity_days: c.validity_days, product_id: (await env.DB.prepare("SELECT id FROM products WHERE category_id=? AND is_active=1").bind(c.id).first())?.id || null }; cur = c.parent_id; } return null; };
-  const entitledTo = async (uid, productId) => !!(productId && uid && await env.DB.prepare("SELECT 1 x FROM entitlements WHERE user_id=? AND product_id=? AND (expires_at IS NULL OR expires_at>?)").bind(uid, productId, nowS()).first());
+  const isSub = async (uid) => !!(uid && await env.DB.prepare("SELECT 1 x FROM subscriptions WHERE user_id=? AND status IN ('active','authenticated','pending','cancelled') AND current_end>?").bind(uid, nowS()).first());
+  const entitledTo = async (uid, productId) => !!(uid && ((await isSub(uid)) || (productId && await env.DB.prepare("SELECT 1 x FROM entitlements WHERE user_id=? AND product_id=? AND (expires_at IS NULL OR expires_at>?)").bind(uid, productId, nowS()).first())));
   const courseLocked = async (catId, u) => { const p = await paidOf(catId); return p ? { ...p, locked: !(await entitledTo(u && u.id, p.product_id)) } : null; };
   const bad = (e, s = 400) => secure(response({ ok: false, error: e }, s));
   const ok = (d = {}, s = 200) => secure(response({ ok: true, ...d }, s));
@@ -61,13 +62,14 @@ export async function handle(request, env, core, h) {
         while (cur && g++ < 8) { const p = await env.DB.prepare("SELECT id,name,parent_id,price_paise,validity_days FROM categories WHERE id=?").bind(cur).first(); if (!p) break; chain.push(p); cur = p.parent_id; }
         crumbs = chain.slice(1).reverse().map((x) => ({ id: x.id, name: x.name }));
         const paid = chain.find((x) => x.price_paise > 0); if (paid) paidInfo = { id: paid.id, name: paid.name, price_paise: paid.price_paise, validity_days: paid.validity_days, product_id: (await env.DB.prepare("SELECT id FROM products WHERE category_id=? AND is_active=1").bind(paid.id).first())?.id || null };
-        if (paid) locked = !(u && await env.DB.prepare("SELECT 1 x FROM entitlements e JOIN products p ON p.id=e.product_id WHERE e.user_id=? AND p.category_id=? AND (e.expires_at IS NULL OR e.expires_at>?)").bind(u.id, paid.id, nowS).first());
+        if (paid) locked = !(u && ((await isSub(u.id)) || await env.DB.prepare("SELECT 1 x FROM entitlements e JOIN products p ON p.id=e.product_id WHERE e.user_id=? AND p.category_id=? AND (e.expires_at IS NULL OR e.expires_at>?)").bind(u.id, paid.id, nowS).first()));
         quizzes = (await env.DB.prepare("SELECT q.id,q.title,q.mode,q.duration_minutes,q.total_marks,q.negative_marks,q.is_free,(SELECT COUNT(*) FROM quiz_questions x WHERE x.quiz_id=q.id) question_count FROM quizzes q WHERE q.category_id=? AND q.status='published' ORDER BY q.id").bind(pid).all()).results.map((q) => ({ ...q, locked: locked && !q.is_free }));
         materials = (await env.DB.prepare("SELECT id,title,kind,is_free,file_url FROM study_materials WHERE category_id=? AND status='published' ORDER BY id").bind(pid).all()).results.map((x) => ({ ...x, locked: locked && !x.is_free, file_url: locked && !x.is_free ? null : x.file_url }));
         posts = (await env.DB.prepare("SELECT title,slug,excerpt,published_at,is_free FROM posts WHERE category_id=? AND status='published' ORDER BY sort_order,id LIMIT 300").bind(pid).all()).results.map((x) => ({ ...x, locked: locked && !x.is_free }));
       }
       return ok({ node, paid: paidInfo, crumbs, locked, children: kids.map((k) => ({ ...k, ...(cnt.find((c) => c.root === k.id) || { tests: 0, materials: 0, notes: 0 }) })), quizzes, materials, posts });
     }
+    if (m === "GET" && path === "/api/public/subscription") { const kv = Object.fromEntries((await env.DB.prepare("SELECT key,value FROM site_settings WHERE key LIKE 'sub_%'").all()).results.map((r) => [r.key, r.value])); return ok({ enabled: kv.sub_enabled === "1" && !!kv.sub_plan_id, price_paise: num(kv.sub_price_paise), name: kv.sub_name || "Premium" }); }
     const ps = path.match(/^\/api\/public\/posts\/([^\/]+)$/);
     if (m === "GET" && ps) {
       const p = await env.DB.prepare("SELECT title,slug,is_free,category_id FROM posts WHERE slug=? AND status='published'").bind(decodeURIComponent(ps[1])).first();
@@ -79,7 +81,7 @@ export async function handle(request, env, core, h) {
       const q = await env.DB.prepare("SELECT id,title,mode,question_seconds,duration_minutes,total_marks,negative_marks,min_attempt_percent,has_skip_option,instructions,is_free,category_id FROM quizzes WHERE id=? AND status='published'").bind(num(qi[1])).first();
       if (!q) return bad("Quiz not found", 404);
       const u0 = await getUser().catch(() => null); const prod = await env.DB.prepare("SELECT id,price_paise FROM products WHERE quiz_id=? AND is_active=1 LIMIT 1").bind(q.id).first(); q.price_paise = prod ? prod.price_paise : 0; q.product_id = prod ? prod.id : null; q.entitled = prod ? await entitledTo(u0 && u0.id, prod.id) : true; const course = q.category_id ? await courseLocked(q.category_id, u0) : null;
-      return ok({ quiz: q, course, sections: (await env.DB.prepare("SELECT q.subject name,COUNT(*) total,SUM(x.marks) marks,MIN(x.marks) per FROM quiz_questions x JOIN questions q ON q.id=x.question_id WHERE x.quiz_id=? GROUP BY q.subject ORDER BY MIN(x.question_order)").bind(q.id).all()).results });
+      return ok({ quiz: q, course, sections: (await env.DB.prepare("SELECT COALESCE(x.section,q.subject) name,COUNT(*) total,SUM(x.marks) marks,MIN(x.marks) per FROM quiz_questions x JOIN questions q ON q.id=x.question_id WHERE x.quiz_id=? GROUP BY COALESCE(x.section,q.subject) ORDER BY MIN(x.question_order)").bind(q.id).all()).results });
     }
     if (m === "GET" && path === "/api/public/categories") return ok({ categories: (await env.DB.prepare("SELECT c.id,c.name,c.slug,c.parent_id,(SELECT COUNT(*) FROM posts p WHERE p.category_id=c.id AND p.status='published') posts,(SELECT COUNT(*) FROM quizzes z WHERE z.category_id=c.id AND z.status='published') quizzes FROM categories c ORDER BY c.sort_order,c.name").all()).results });
     if (m === "GET" && path === "/api/public/library") return ok({ posts: (await env.DB.prepare("SELECT p.title,p.slug,p.excerpt,p.published_at FROM posts p JOIN categories c ON c.id=p.category_id WHERE p.status='published' AND c.slug=? ORDER BY COALESCE(p.published_at,p.created_at) DESC LIMIT 100").bind(String(url.searchParams.get("category") || "")).all()).results });
@@ -94,7 +96,7 @@ export async function handle(request, env, core, h) {
       const days = { day: 1, week: 7, month: 30 }[url.searchParams.get("period")] || 0;
       const since = days ? new Date(Date.now() - days * 864e5).toISOString() : "1970-01-01";
       const quiz = num(url.searchParams.get("quiz_id"), 0);
-      const r = await env.DB.prepare(`SELECT u.name, MAX(a.score) score, ROUND(100.0*a.correct_count/NULLIF(a.total_questions,0),1) accuracy FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.status='submitted' AND a.qualified=1 AND a.submitted_at>? AND (?=0 OR a.quiz_id=?) GROUP BY a.user_id ORDER BY score DESC LIMIT 20`).bind(since, quiz, quiz).all();
+      const r = await env.DB.prepare(`SELECT u.name, MAX(a.score) score, ROUND(100.0*a.correct_count/NULLIF(a.total_questions,0),1) accuracy FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.status='submitted' AND a.qualified=1 AND u.is_guest=0 AND a.submitted_at>? AND (?=0 OR a.quiz_id=?) GROUP BY a.user_id ORDER BY score DESC LIMIT 20`).bind(since, quiz, quiz).all();
       return ok({ leaderboard: r.results.map((x) => ({ name: String(x.name).split(" ")[0], score: x.score, accuracy: x.accuracy })) });
     }
 
@@ -112,6 +114,16 @@ export async function handle(request, env, core, h) {
       try { await env.DB.prepare("INSERT INTO users(id,name,email,phone,password_hash,role) VALUES(?,?,?,?,?,'student')").bind(randomHex(16), name, email, phone, await hashPassword(pw)).run(); }
       catch { return bad("Email or mobile already registered", 409); }
       return ok({ message: "Registered" }, 201);
+    }
+    if (m === "POST" && path === "/api/student/guest") {
+      const b = (await readBody(request)) || {}; const name = String(b.name || "").trim();
+      if (name.length < 2 || name.length > 40) return bad("नाम 2-40 अक्षरों का डालें");
+      if ((await env.DB.prepare("SELECT COUNT(*) c FROM login_attempts WHERE key=? AND created_at>?").bind("g:" + ip, new Date(Date.now() - 3600000).toISOString()).first()).c >= 20) return bad("बहुत ज़्यादा requests। थोड़ी देर बाद कोशिश करें।", 429);
+      await fail("g:" + ip);
+      const id = randomHex(16), token = randomHex(32);
+      await env.DB.prepare("INSERT INTO users(id,name,email,phone,password_hash,role,is_guest) VALUES(?,?,NULL,NULL,?,'student',1)").bind(id, name, await hashPassword(randomHex(16))).run();
+      await env.DB.prepare("INSERT INTO admin_sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(randomHex(16), id, await sha256(token), new Date(Date.now() + 7 * 864e5).toISOString()).run();
+      return ok({ token, student: { id, name, guest: true } });
     }
     if (m === "POST" && path === "/api/student/login") {
       const b = await readBody(request); if (!b) return bad("Invalid JSON");
@@ -165,6 +177,42 @@ export async function handle(request, env, core, h) {
         if (!c) return bad("यह coupon सही नहीं है या खत्म हो चुका है");
         return ok({ percent_off: c.percent_off, original_paise: p.price_paise, amount_paise: Math.round(p.price_paise * (100 - c.percent_off) / 100) });
       }
+      if (m === "POST" && path === "/api/student/upgrade") {
+        if (!u.is_guest) return bad("आपका Account पहले से बना हुआ है");
+        const b = (await readBody(request)) || {}; const name = String(b.name || u.name).trim(), email = String(b.email || "").trim().toLowerCase(), pw = String(b.password || ""), phone = b.phone ? String(b.phone).trim() : null;
+        if (name.length < 2 || name.length > 80) return bad("नाम 2-80 अक्षरों का हो"); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return bad("सही Email डालें"); if (phone && !/^[0-9+]{10,15}$/.test(phone)) return bad("मोबाइल नंबर सही नहीं है"); if (pw.length < 8 || pw.length > 128) return bad("Password 8-128 अक्षरों का हो");
+        try { await env.DB.prepare("UPDATE users SET name=?,email=?,phone=?,password_hash=?,is_guest=0 WHERE id=?").bind(name, email, phone, await hashPassword(pw), u.id).run(); } catch { return bad("यह Email या मोबाइल पहले से रजिस्टर है", 409); }
+        return ok({ student: { id: u.id, name, email } });
+      }
+      if (m === "GET" && path === "/api/student/subscription") { const sb = await env.DB.prepare("SELECT status,current_end,cancel_requested FROM subscriptions WHERE user_id=? ORDER BY id DESC LIMIT 1").bind(u.id).first(); return ok({ subscription: sb || null, active: await isSub(u.id) }); }
+      if (m === "POST" && path === "/api/student/subscription/start") {
+        if (u.is_guest) return bad("Subscription के लिए पहले अपना Account बनाएँ", 403);
+        if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) return bad("Payments are not configured yet", 503);
+        const kv = Object.fromEntries((await env.DB.prepare("SELECT key,value FROM site_settings WHERE key LIKE 'sub_%'").all()).results.map((r) => [r.key, r.value]));
+        if (kv.sub_enabled !== "1" || !kv.sub_plan_id) return bad("Subscription अभी उपलब्ध नहीं है");
+        if (await isSub(u.id)) return bad("आपका Subscription पहले से चालू है", 409);
+        const r = await rzApi(env, "/subscriptions", "POST", { plan_id: kv.sub_plan_id, total_count: 120, quantity: 1, customer_notify: 1, notes: { user_id: u.id } });
+        if (r.status === 401) return secure(response({ ok: false, error: "Payment gateway authentication failed", gateway: true }, 401));
+        if (!r.ok) { const e = await r.json().catch(() => ({})); return bad("Razorpay: " + (e.error?.description || "Subscription नहीं बन पाया"), 500); }
+        const sub = await r.json();
+        await env.DB.prepare("INSERT INTO subscriptions(user_id,razorpay_subscription_id,plan_id,status) VALUES(?,?,?,?)").bind(u.id, sub.id, kv.sub_plan_id, sub.status || "created").run();
+        return ok({ key_id: env.RAZORPAY_KEY_ID, subscription_id: sub.id });
+      }
+      if (m === "POST" && path === "/api/student/subscription/verify") {
+        const b = (await readBody(request)) || {}; const pid = String(b.razorpay_payment_id || ""), sid = String(b.razorpay_subscription_id || ""), sig = String(b.razorpay_signature || "");
+        if (!pid || !sid || !sig) return bad("Missing payment fields", 400);
+        if (!safeEq(await hmacHex(env.RAZORPAY_KEY_SECRET || "", pid + "|" + sid), sig)) return bad("Payment signature mismatch", 400);
+        const row = await env.DB.prepare("SELECT id FROM subscriptions WHERE razorpay_subscription_id=? AND user_id=?").bind(sid, u.id).first(); if (!row) return bad("Subscription not found", 404);
+        const sv = await syncSub(env, sid);
+        if (!sv) await env.DB.prepare("UPDATE subscriptions SET status='active',current_end=?,updated_at=? WHERE id=?").bind(dbTime(Math.floor(Date.now() / 1000) + 31 * 86400), now(), row.id).run();
+        else if (!sv.current_end && ["active", "authenticated"].includes(sv.status)) await env.DB.prepare("UPDATE subscriptions SET current_end=? WHERE id=?").bind(dbTime(Math.floor(Date.now() / 1000) + 31 * 86400), row.id).run();
+        return ok({ status: sv ? sv.status : "active" });
+      }
+      if (m === "POST" && path === "/api/student/subscription/cancel") {
+        const row = await env.DB.prepare("SELECT id,razorpay_subscription_id sid FROM subscriptions WHERE user_id=? AND status IN ('active','authenticated','pending') ORDER BY id DESC LIMIT 1").bind(u.id).first(); if (!row) return bad("कोई चालू Subscription नहीं मिला", 404);
+        const r = await rzApi(env, `/subscriptions/${row.sid}/cancel`, "POST", { cancel_at_cycle_end: 1 }); if (!r.ok) return bad("Cancel नहीं हो पाया। थोड़ी देर बाद कोशिश करें।", 500);
+        await env.DB.prepare("UPDATE subscriptions SET cancel_requested=1,updated_at=? WHERE id=?").bind(now(), row.id).run(); await syncSub(env, row.sid); return ok();
+      }
       if (m === "GET" && path === "/api/student/library") return ok({ items: (await env.DB.prepare("SELECT c.id,c.name,c.image_url,c.validity_days,e.created_at,e.expires_at FROM entitlements e JOIN products p ON p.id=e.product_id JOIN categories c ON c.id=p.category_id WHERE e.user_id=? ORDER BY e.id DESC").bind(u.id).all()).results });
       if (path === "/api/student/bookmarks") {
         if (m === "POST") { const b = await readBody(request); const qid = num(b?.question_id); const ex = await env.DB.prepare("SELECT id FROM student_bookmarks WHERE user_id=? AND question_id=?").bind(u.id, qid).first();
@@ -190,15 +238,15 @@ export async function handle(request, env, core, h) {
         const quiz = await env.DB.prepare("SELECT * FROM quizzes WHERE id=? AND status='published'").bind(qid).first();
         if (!quiz) return bad("Quiz not found", 404);
         const prod = await env.DB.prepare("SELECT id FROM products WHERE quiz_id=? AND is_active=1 AND price_paise>0").bind(qid).first();
-        if (prod && !quiz.is_free && !(await env.DB.prepare("SELECT 1 x FROM entitlements WHERE user_id=? AND product_id=?").bind(u.id, prod.id).first())) return bad("This is a paid test. Please purchase it first.", 402);
-        if (!quiz.is_free) { let cur = quiz.category_id, g = 0; while (cur && g++ < 8) { const c = await env.DB.prepare("SELECT id,parent_id,price_paise FROM categories WHERE id=?").bind(cur).first(); if (!c) break; if (c.price_paise > 0) { if (!(await env.DB.prepare("SELECT 1 x FROM entitlements e JOIN products p ON p.id=e.product_id WHERE e.user_id=? AND p.category_id=? AND (e.expires_at IS NULL OR e.expires_at>?)").bind(u.id, c.id, now().replace("T", " ").slice(0, 19)).first())) return bad("यह टेस्ट पेड कोर्स का हिस्सा है। कृपया कोर्स खरीदें।", 402); break; } cur = c.parent_id; } }
+        if (prod && !quiz.is_free && !(await isSub(u.id)) && !(await env.DB.prepare("SELECT 1 x FROM entitlements WHERE user_id=? AND product_id=?").bind(u.id, prod.id).first())) return bad("This is a paid test. Please purchase it first.", 402);
+        if (!quiz.is_free) { let cur = quiz.category_id, g = 0; while (cur && g++ < 8) { const c = await env.DB.prepare("SELECT id,parent_id,price_paise FROM categories WHERE id=?").bind(cur).first(); if (!c) break; if (c.price_paise > 0) { if (!(await isSub(u.id)) && !(await env.DB.prepare("SELECT 1 x FROM entitlements e JOIN products p ON p.id=e.product_id WHERE e.user_id=? AND p.category_id=? AND (e.expires_at IS NULL OR e.expires_at>?)").bind(u.id, c.id, now().replace("T", " ").slice(0, 19)).first())) return bad("यह टेस्ट पेड कोर्स का हिस्सा है। कृपया कोर्स खरीदें।", 402); break; } cur = c.parent_id; } }
         let at = await env.DB.prepare("SELECT * FROM attempts WHERE user_id=? AND quiz_id=? AND status='in_progress' ORDER BY id DESC").bind(u.id, qid).first();
         if (at && Date.now() > Date.parse(at.started_at.replace(" ", "T") + (at.started_at.includes("Z") ? "" : "Z")) + (quiz.duration_minutes + 2) * 60000) { await env.DB.prepare("UPDATE attempts SET status='expired',submitted_at=? WHERE id=?").bind(now(), at.id).run(); at = null; }
         if (!at) {
           const r = await env.DB.prepare("INSERT INTO attempts(user_id,quiz_id,started_at,status) VALUES(?,?,?, 'in_progress')").bind(u.id, qid, now()).run();
           at = { id: r.meta.last_row_id, started_at: now() };
         }
-        const qs = await env.DB.prepare("SELECT q.id,q.subject,q.question,q.option_a,q.option_b,q.option_c,q.option_d,x.marks FROM quiz_questions x JOIN questions q ON q.id=x.question_id WHERE x.quiz_id=? ORDER BY x.question_order,q.id").bind(qid).all();
+        const qs = await env.DB.prepare("SELECT q.id,COALESCE(x.section,q.subject) subject,q.question,q.option_a,q.option_b,q.option_c,q.option_d,x.marks FROM quiz_questions x JOIN questions q ON q.id=x.question_id WHERE x.quiz_id=? ORDER BY x.question_order,q.id").bind(qid).all();
         const started = Date.parse(String(at.started_at).includes("T") ? at.started_at : String(at.started_at).replace(" ", "T") + "Z");
         return ok({ attempt_id: at.id, title: quiz.title, negative_marks: quiz.negative_marks, has_skip_option: quiz.has_skip_option, question_seconds: quiz.question_seconds, mode: quiz.mode, checked: quiz.mode === "quiz" ? await checkedFor(env, at.id) : {}, seconds_left: Math.max(0, Math.round((started + quiz.duration_minutes * 60000 - Date.now()) / 1000)), questions: qs.results });
       }
@@ -228,6 +276,7 @@ export async function handle(request, env, core, h) {
         return ok({ status: "paid" });
       }
       if (m === "POST" && path === "/api/payments/create-order") {
+        if (u.is_guest) return bad("खरीदने के लिए पहले अपना Account बनाएँ", 403);
         if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) return bad("Payments are not configured yet", 503);
         const b = await readBody(request);
         const p = await env.DB.prepare("SELECT * FROM products WHERE id=? AND is_active=1").bind(num(b?.product_id)).first();
@@ -258,7 +307,8 @@ export async function handle(request, env, core, h) {
       const given = request.headers.get("X-Razorpay-Signature") || "";
       let diff = sig.length ^ given.length; for (let i = 0; i < sig.length; i++) diff |= sig.charCodeAt(i) ^ (given.charCodeAt(i) || 0);
       if (diff !== 0) return bad("Bad signature", 400);
-      const ev = JSON.parse(raw); const pay = ev?.payload?.payment?.entity;
+      const ev = JSON.parse(raw); const pay = ev?.payload?.payment?.entity; const subE = ev?.payload?.subscription?.entity;
+      if (subE?.id && String(ev.event || "").startsWith("subscription.")) await env.DB.prepare("UPDATE subscriptions SET status=?,current_end=COALESCE(?,current_end),updated_at=? WHERE razorpay_subscription_id=?").bind(subE.status, dbTime(subE.current_end), now(), subE.id).run();
       if (ev.event === "payment.captured" && pay?.order_id) {
         const o = await env.DB.prepare("SELECT * FROM orders WHERE provider_order_id=? AND status='pending'").bind(pay.order_id).first();
         if (o && o.amount_paise === pay.amount) await activateOrder(env, o, pay.id);
@@ -276,7 +326,7 @@ export async function handle(request, env, core, h) {
       }
       if (m === "GET" && path === "/api/admin/stats") {
         const c = (t, w = "") => env.DB.prepare(`SELECT COUNT(*) c FROM ${t} ${w}`).first().then((r) => r.c);
-        const [students, posts, quizzes, questions, attempts, materials, orders] = await Promise.all([c("users", "WHERE role='student'"), c("posts", "WHERE status='published'"), c("quizzes"), c("questions"), c("attempts", "WHERE status='submitted'"), c("study_materials"), c("orders", "WHERE status='paid'")]);
+        const [students, posts, quizzes, questions, attempts, materials, orders] = await Promise.all([c("users", "WHERE role='student' AND is_guest=0"), c("posts", "WHERE status='published'"), c("quizzes"), c("questions"), c("attempts", "WHERE status='submitted'"), c("study_materials"), c("orders", "WHERE status='paid'")]);
         const rev = await env.DB.prepare("SELECT COALESCE(SUM(amount_paise),0) s FROM orders WHERE status='paid'").first();
         const recent = (await env.DB.prepare("SELECT name,email,created_at FROM users WHERE role='student' ORDER BY created_at DESC LIMIT 5").all()).results;
         return ok({ students, posts, quizzes, questions, attempts, materials, orders, revenue_paise: rev.s, recent_students: recent });
@@ -315,7 +365,7 @@ export async function handle(request, env, core, h) {
       if (m === "GET" && ni) { const id = num(ni[1]); const g = async (t) => (await env.DB.prepare(`SELECT id,title,is_free,status FROM ${t} WHERE category_id=? ORDER BY id`).bind(id).all()).results; return ok({ quizzes: await g("quizzes"), materials: await g("study_materials"), posts: await g("posts") }); }
       if (m === "PUT" && path === "/api/admin/items/lock") { const b = (await readBody(request)) || {}; const T = { quiz: "quizzes", material: "study_materials", post: "posts" }[b.type]; if (!T) return bad("Invalid type"); await env.DB.prepare(`UPDATE ${T} SET is_free=? WHERE id=?`).bind(b.is_free ? 1 : 0, num(b.id)).run(); await audit(a, b.is_free ? "unlock" : "lock", b.type, b.id); return ok(); }
       // ---- Students manager ----
-      if (path === "/api/admin/students" && m === "GET") { const q = "%" + (url.searchParams.get("q") || "") + "%"; return ok({ students: (await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.is_active,u.created_at,(SELECT COUNT(*) FROM entitlements e WHERE e.user_id=u.id) courses,(SELECT COUNT(*) FROM attempts t WHERE t.user_id=u.id AND t.status='submitted') tests FROM users u WHERE u.role='student' AND (u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ?) ORDER BY u.created_at DESC LIMIT 100").bind(q, q, q).all()).results }); }
+      if (path === "/api/admin/students" && m === "GET") { const q = "%" + (url.searchParams.get("q") || "") + "%"; return ok({ students: (await env.DB.prepare("SELECT u.id,u.name,u.email,u.phone,u.is_active,u.created_at,(SELECT COUNT(*) FROM entitlements e WHERE e.user_id=u.id) courses,(SELECT COUNT(*) FROM attempts t WHERE t.user_id=u.id AND t.status='submitted') tests FROM users u WHERE u.role='student' AND u.is_guest=0 AND (u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ?) ORDER BY u.created_at DESC LIMIT 100").bind(q, q, q).all()).results }); }
       const genPw = () => { const c = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => c[x % c.length]).join(""); };
       if (path === "/api/admin/students" && m === "POST") {
         const b = (await readBody(request)) || {}; const name = String(b.name || "").trim(), email = String(b.email || "").trim().toLowerCase(), phone = b.phone ? String(b.phone).trim() : null; const pw = String(b.password || "").trim() || genPw();
@@ -352,6 +402,8 @@ export async function handle(request, env, core, h) {
         if (m === "PUT") { const b = (await readBody(request)) || {}; const f = String(b.file_url || "").trim(); if (!String(b.title || "").trim() || !/^https:\/\//.test(f)) return bad("Title and https file_url required"); await env.DB.prepare("UPDATE study_materials SET title=?,kind=?,description=?,file_url=?,is_free=?,status=?,category_id=? WHERE id=?").bind(String(b.title).trim(), String(b.kind || "notes").slice(0, 30), String(b.description || "").slice(0, 1000), f, b.is_free ? 1 : 0, b.status === "published" ? "published" : "draft", b.category_id ? num(b.category_id) : null, id).run(); await audit(a, "update", "material", id); return ok(); } }
       // Questions
       if (path === "/api/admin/sections" && m === "GET") return ok({ sections: (await env.DB.prepare("SELECT subject name,COUNT(*) n FROM questions GROUP BY subject ORDER BY subject").all()).results });
+      if (path === "/api/admin/sections" && m === "PUT") { const b = (await readBody(request)) || {}; const from = String(b.from || ""), to = String(b.to || "").trim(); if (!from || !to || to.length > 120) return bad("नाम सही नहीं है"); const r = await env.DB.prepare("UPDATE questions SET subject=? WHERE subject=?").bind(to, from).run(); await audit(a, "rename-section", "questions", from + ">" + to); return ok({ moved: r.meta.changes }); }
+      if (path === "/api/admin/sections" && m === "DELETE") { const b = (await readBody(request)) || {}; const name = String(b.name || ""); if (!name) return bad("Section चुनें"); const before = (await env.DB.prepare("SELECT COUNT(*) c FROM questions WHERE subject=?").bind(name).first()).c; await env.DB.prepare("DELETE FROM questions WHERE subject=? AND id NOT IN (SELECT question_id FROM quiz_questions) AND id NOT IN (SELECT question_id FROM attempt_answers) AND id NOT IN (SELECT question_id FROM student_bookmarks)").bind(name).run(); const left = (await env.DB.prepare("SELECT COUNT(*) c FROM questions WHERE subject=?").bind(name).first()).c; await audit(a, "delete-section", "questions", name); return ok({ deleted: before - left, kept: left }); }
       if (path === "/api/admin/questions" && m === "GET") {
         const sec = url.searchParams.get("subject") || "", q = "%" + (url.searchParams.get("q") || "") + "%", pg = Math.max(num(url.searchParams.get("page"), 1), 1);
         const r = await env.DB.prepare("SELECT * FROM questions WHERE (question LIKE ? OR subject LIKE ?) AND (?='' OR subject=?) ORDER BY id DESC LIMIT ? OFFSET ?").bind(q, q, sec, sec, Math.min(num(url.searchParams.get("limit"), 25), 200), (pg - 1) * Math.min(num(url.searchParams.get("limit"), 25), 200)).all();
@@ -395,11 +447,33 @@ export async function handle(request, env, core, h) {
         for (let i = 0; i < fresh.length; i += 50) { const res = await env.DB.batch(fresh.slice(i, i + 50).map((x) => ins(x.o))); res.forEach((r, j) => { fresh[i + j].id = r.meta.last_row_id; }); }
         const base = b.mode === "replace" ? 0 : (await env.DB.prepare("SELECT COALESCE(MAX(question_order),-1)+1 n FROM quiz_questions WHERE quiz_id=?").bind(qid).first()).n;
         const ordered = sections.flatMap((s) => items.filter((x) => x.o.subject === s));
-        const st = ordered.map((x, i) => env.DB.prepare("INSERT OR IGNORE INTO quiz_questions(quiz_id,question_id,question_order,marks) VALUES(?,?,?,?)").bind(qid, x.id, base + i, marks));
+        const st = ordered.map((x, i) => env.DB.prepare("INSERT OR IGNORE INTO quiz_questions(quiz_id,question_id,question_order,marks,section) VALUES(?,?,?,?,?)").bind(qid, x.id, base + i, marks, x.o.subject));
         if (b.mode === "replace") await env.DB.prepare("DELETE FROM quiz_questions WHERE quiz_id=?").bind(qid).run();
         for (let i = 0; i < st.length; i += 50) await env.DB.batch(st.slice(i, i + 50));
         await env.DB.prepare("UPDATE quizzes SET total_marks=(SELECT COALESCE(SUM(marks),0) FROM quiz_questions WHERE quiz_id=?) WHERE id=?").bind(qid, qid).run();
         await audit(a, "import-attach", "quiz", qid); return ok({ valid: items.length, reused: items.length - fresh.length, errors, saved: true });
+      }
+      const qsx = path.match(/^\/api\/admin\/quizzes\/(\d+)\/sections$/);
+      if (qsx) {
+        const qid = num(qsx[1]); const SEC = "COALESCE(section,(SELECT subject FROM questions WHERE questions.id=quiz_questions.question_id))";
+        if (m === "GET") return ok({ sections: (await env.DB.prepare("SELECT COALESCE(x.section,q.subject) name,COUNT(*) n FROM quiz_questions x JOIN questions q ON q.id=x.question_id WHERE x.quiz_id=? GROUP BY COALESCE(x.section,q.subject) ORDER BY MIN(x.question_order)").bind(qid).all()).results });
+        const b = (await readBody(request)) || {};
+        if (m === "PUT") { const from = String(b.from || ""), to = String(b.to || "").trim(); if (!from || !to || to.length > 120) return bad("नया नाम लिखें"); await env.DB.prepare(`UPDATE quiz_questions SET section=? WHERE quiz_id=? AND ${SEC}=?`).bind(to, qid, from).run(); await resequence(env, qid); await audit(a, "rename-section", "quiz", qid); return ok(); }
+        if (m === "DELETE") { const nm2 = String(b.name || ""); if (!nm2) return bad("Section चुनें"); await env.DB.prepare(`DELETE FROM quiz_questions WHERE quiz_id=? AND ${SEC}=?`).bind(qid, nm2).run(); await env.DB.prepare("UPDATE quizzes SET total_marks=(SELECT COALESCE(SUM(marks),0) FROM quiz_questions WHERE quiz_id=?) WHERE id=?").bind(qid, qid).run(); await resequence(env, qid); await audit(a, "delete-section", "quiz", qid); return ok(); }
+      }
+      if (path === "/api/admin/subscription") {
+        const setKV = (k, v) => env.DB.prepare("INSERT INTO site_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(k, String(v), now()).run();
+        if (m === "GET") return ok({ settings: Object.fromEntries((await env.DB.prepare("SELECT key,value FROM site_settings WHERE key LIKE 'sub_%'").all()).results.map((r) => [r.key, r.value])), subscribers: (await env.DB.prepare("SELECT s.status,s.current_end,s.cancel_requested,u.name,u.email FROM subscriptions s JOIN users u ON u.id=s.user_id ORDER BY s.id DESC LIMIT 100").all()).results });
+        const b = (await readBody(request)) || {};
+        if (m === "POST") {
+          if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) return bad("Razorpay keys set नहीं हैं", 503);
+          const price = Math.round(num(b.price_rupees) * 100), name = String(b.name || "Premium Monthly").trim().slice(0, 80);
+          if (price < 100 || price > 10000000) return bad("कीमत ₹1 से ₹1,00,000 के बीच रखें");
+          const r = await rzApi(env, "/plans", "POST", { period: "monthly", interval: 1, item: { name, amount: price, currency: "INR", description: "Full site access" } });
+          if (!r.ok) { const e = await r.json().catch(() => ({})); return bad("Razorpay: " + (e.error?.description || "Plan नहीं बन पाया (Subscriptions enable हैं?)"), r.status === 401 ? 401 : 500); }
+          const plan = await r.json(); await setKV("sub_plan_id", plan.id); await setKV("sub_price_paise", price); await setKV("sub_name", name); await setKV("sub_enabled", "1"); await audit(a, "create-plan", "subscription", plan.id); return ok({ plan_id: plan.id });
+        }
+        if (m === "PUT") { await setKV("sub_enabled", b.enabled ? "1" : "0"); await audit(a, "toggle", "subscription", b.enabled ? "on" : "off"); return ok(); }
       }
       const pmo = path.match(/^\/api\/admin\/posts\/(\d+)\/meta$/);
       if (m === "PUT" && pmo) { const b = (await readBody(request)) || {}; await env.DB.prepare("UPDATE posts SET sort_order=?,is_free=COALESCE(?,is_free) WHERE id=?").bind(Math.round(num(b.sort_order)), b.is_free === undefined ? null : (b.is_free ? 1 : 0), num(pmo[1])).run(); return ok(); }
@@ -418,8 +492,8 @@ export async function handle(request, env, core, h) {
         if (m === "PUT" && !mm[2]) { const o = qz((await readBody(request)) || {}); if (o.error) return bad(o.error); await env.DB.prepare("UPDATE quizzes SET title=?,slug=?,category_id=?,duration_minutes=?,negative_marks=?,status=? WHERE id=?").bind(o.t, o.s, o.cat, o.dur, o.neg, o.st, id).run(); await audit(a, "update", "quiz", id); return ok(); }
         if (m === "DELETE" && !mm[2]) { if (await env.DB.prepare("SELECT 1 x FROM attempts WHERE quiz_id=? LIMIT 1").bind(id).first()) return bad("Quiz has attempts. Archive it instead.", 409); await env.DB.prepare("DELETE FROM quizzes WHERE id=?").bind(id).run(); await audit(a, "delete", "quiz", id); return ok(); }
         if (m === "POST" && mm[2]) {
-          const b = await readBody(request); const ids = [...new Set((b?.question_ids || []).map(Number).filter(Number.isInteger))].slice(0, 500); const marks = Math.max(num(b?.marks, 1), 0.25);
-          await env.DB.batch([env.DB.prepare("DELETE FROM quiz_questions WHERE quiz_id=?").bind(id), ...ids.map((q, i) => env.DB.prepare("INSERT OR IGNORE INTO quiz_questions(quiz_id,question_id,question_order,marks) SELECT ?,id,?,? FROM questions WHERE id=?").bind(id, i, marks, q)), env.DB.prepare("UPDATE quizzes SET total_marks=(SELECT COALESCE(SUM(marks),0) FROM quiz_questions WHERE quiz_id=?) WHERE id=?").bind(id, id)]);
+          const b = await readBody(request); const ids = [...new Set((b?.question_ids || []).map(Number).filter(Number.isInteger))].slice(0, 500); const marks = Math.max(num(b?.marks, 1), 0.25); const oldSec = new Map((await env.DB.prepare("SELECT question_id,section FROM quiz_questions WHERE quiz_id=? AND section IS NOT NULL").bind(id).all()).results.map((r) => [r.question_id, r.section]));
+          await env.DB.batch([env.DB.prepare("DELETE FROM quiz_questions WHERE quiz_id=?").bind(id), ...ids.map((q, i) => env.DB.prepare("INSERT OR IGNORE INTO quiz_questions(quiz_id,question_id,question_order,marks,section) SELECT ?,id,?,?,? FROM questions WHERE id=?").bind(id, i, marks, oldSec.get(q) || null, q)), env.DB.prepare("UPDATE quizzes SET total_marks=(SELECT COALESCE(SUM(marks),0) FROM quiz_questions WHERE quiz_id=?) WHERE id=?").bind(id, id)]);
           await audit(a, "set-questions", "quiz", id); return ok();
         }
       }
@@ -465,7 +539,7 @@ async function scoreAttempt(env, at, answers, ts, times) {
 
 async function resultDetail(env, at) {
   const a = await env.DB.prepare("SELECT a.*,q.title,q.duration_minutes,q.total_marks,q.min_attempt_percent FROM attempts a JOIN quizzes q ON q.id=a.quiz_id WHERE a.id=?").bind(at.id).first();
-  const items = (await env.DB.prepare("SELECT q.id,q.subject,q.topic,q.difficulty,q.question,q.option_a,q.option_b,q.option_c,q.option_d,q.correct_option,q.explanation,x.selected_option,x.is_correct,x.marks_awarded,x.time_spent,qq.marks FROM attempt_answers x JOIN questions q ON q.id=x.question_id LEFT JOIN quiz_questions qq ON qq.quiz_id=? AND qq.question_id=q.id WHERE x.attempt_id=?").bind(a.quiz_id, at.id).all()).results;
+  const items = (await env.DB.prepare("SELECT q.id,COALESCE(qq.section,q.subject) subject,q.topic,q.difficulty,q.question,q.option_a,q.option_b,q.option_c,q.option_d,q.correct_option,q.explanation,x.selected_option,x.is_correct,x.marks_awarded,x.time_spent,qq.marks FROM attempt_answers x JOIN questions q ON q.id=x.question_id LEFT JOIN quiz_questions qq ON qq.quiz_id=? AND qq.question_id=q.id WHERE x.attempt_id=?").bind(a.quiz_id, at.id).all()).results;
   const st = new Map((await env.DB.prepare("SELECT x.question_id qid,COUNT(*) total,SUM(x.is_correct) correct,SUM(CASE WHEN x.selected_option IS NOT NULL AND x.selected_option<>'E' AND x.is_correct=0 THEN 1 ELSE 0 END) wrong FROM attempt_answers x JOIN attempts t ON t.id=x.attempt_id WHERE t.quiz_id=? AND t.status='submitted' GROUP BY x.question_id").bind(a.quiz_id).all()).results.map((r) => [r.qid, r]));
   for (const i of items) {
     const s2 = st.get(i.id) || { total: 0, correct: 0, wrong: 0 }, t = s2.total || 0, pct = (n) => (t ? Math.round((100 * n) / t) : 0), cp = pct(s2.correct), wp = pct(s2.wrong);
@@ -474,15 +548,16 @@ async function resultDetail(env, at) {
   }
   const subj = {}; for (const i of items) { const s3 = (subj[i.subject] ||= { subject: i.subject, correct: 0, total: 0, score: 0, max: 0 }); s3.total++; s3.correct += i.is_correct; s3.score += i.marks_awarded; s3.max += i.marks || 0; }
   const subjects = Object.values(subj).map((s3) => ({ ...s3, score: Math.round(s3.score * 100) / 100 }));
-  const best = "SELECT user_id,score,time_taken,ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY score DESC,time_taken ASC) rn FROM attempts WHERE quiz_id=? AND status='submitted' AND qualified=1";
-  const board = (await env.DB.prepare(`SELECT b.user_id uid,u.name,b.score,b.time_taken FROM (${best}) b JOIN users u ON u.id=b.user_id WHERE b.rn=1 ORDER BY b.score DESC,b.time_taken ASC LIMIT 20`).bind(a.quiz_id).all()).results;
+  const isGuest = !!(await env.DB.prepare("SELECT is_guest g FROM users WHERE id=?").bind(a.user_id).first())?.g;
+  const best = "SELECT t.user_id,t.score,t.time_taken,ROW_NUMBER() OVER (PARTITION BY t.user_id ORDER BY t.score DESC,t.time_taken ASC) rn FROM attempts t JOIN users g ON g.id=t.user_id WHERE t.quiz_id=? AND t.status='submitted' AND t.qualified=1 AND g.is_guest=0";
+  const board = isGuest ? [] : (await env.DB.prepare(`SELECT b.user_id uid,u.name,b.score,b.time_taken FROM (${best}) b JOIN users u ON u.id=b.user_id WHERE b.rn=1 ORDER BY b.score DESC,b.time_taken ASC LIMIT 20`).bind(a.quiz_id).all()).results;
   const disp = (n) => { const p = String(n).trim().split(/\s+/); return p.length > 1 ? p[0] + " " + p[p.length - 1][0] + "." : p[0]; };
   let pS = null, pT = null, rk = 0; const leaderboard = board.map((b2, i) => { if (b2.score !== pS || b2.time_taken !== pT) { rk = i + 1; pS = b2.score; pT = b2.time_taken; } return { rank: rk, name: disp(b2.name), score: b2.score, time: b2.time_taken, me: b2.uid === a.user_id }; });
-  const rank = a.qualified ? (await env.DB.prepare(`SELECT COUNT(*)+1 r FROM (${best}) b WHERE b.rn=1 AND b.user_id<>? AND (b.score>? OR (b.score=? AND b.time_taken<?))`).bind(a.quiz_id, a.user_id, a.score, a.score, a.time_taken).first()).r : null;
-  const total = (await env.DB.prepare("SELECT COUNT(DISTINCT user_id) c FROM attempts WHERE quiz_id=? AND status='submitted' AND qualified=1").bind(a.quiz_id).first()).c;
+  const rank = a.qualified && !isGuest ? (await env.DB.prepare(`SELECT COUNT(*)+1 r FROM (${best}) b WHERE b.rn=1 AND b.user_id<>? AND (b.score>? OR (b.score=? AND b.time_taken<?))`).bind(a.quiz_id, a.user_id, a.score, a.score, a.time_taken).first()).r : null;
+  const total = (await env.DB.prepare("SELECT COUNT(DISTINCT t.user_id) c FROM attempts t JOIN users g ON g.id=t.user_id WHERE t.quiz_id=? AND t.status='submitted' AND t.qualified=1 AND g.is_guest=0").bind(a.quiz_id).first()).c;
   const t = a.time_taken || Math.round((Date.parse(a.submitted_at) - Date.parse(String(a.started_at).includes("T") ? a.started_at : String(a.started_at).replace(" ", "T") + "Z")) / 1000);
   const attempted = a.correct_count + a.wrong_count;
-  return { result: { attempt_id: a.id, title: a.title, score: a.score, total_marks: a.total_marks, percentage: a.total_marks ? Math.max(0, Math.round((1000 * a.score) / a.total_marks) / 10) : 0, correct: a.correct_count, wrong: a.wrong_count, attempted, unattempted: a.unattempted_count, none: a.none_count, total: a.total_questions, accuracy: attempted ? Math.round((1000 * a.correct_count) / attempted) / 10 : 0, seconds_taken: t, duration_minutes: a.duration_minutes, min_attempt_percent: a.min_attempt_percent, qualified: !!a.qualified, rank, participants: total, percentile: total >= 20 && rank ? Math.round((1000 * (total - rank)) / total) / 10 : null, subjects, weak_topics: subjects.filter((s3) => s3.correct / s3.total < 0.5).map((s3) => s3.subject), leaderboard }, review: items };
+  return { result: { guest: isGuest, attempt_id: a.id, title: a.title, score: a.score, total_marks: a.total_marks, percentage: a.total_marks ? Math.max(0, Math.round((1000 * a.score) / a.total_marks) / 10) : 0, correct: a.correct_count, wrong: a.wrong_count, attempted, unattempted: a.unattempted_count, none: a.none_count, total: a.total_questions, accuracy: attempted ? Math.round((1000 * a.correct_count) / attempted) / 10 : 0, seconds_taken: t, duration_minutes: a.duration_minutes, min_attempt_percent: a.min_attempt_percent, qualified: !!a.qualified, rank, participants: total, percentile: total >= 20 && rank ? Math.round((1000 * (total - rank)) / total) / 10 : null, subjects, weak_topics: subjects.filter((s3) => s3.correct / s3.total < 0.5).map((s3) => s3.subject), leaderboard }, review: items };
 }
 
 async function hmacHex(secret, data) {
@@ -507,4 +582,18 @@ async function existingMap(env, texts) {
 async function checkedFor(env, attemptId) {
   const r = await env.DB.prepare("SELECT x.question_id,x.selected_option,q.correct_option,q.explanation FROM attempt_answers x JOIN questions q ON q.id=x.question_id WHERE x.attempt_id=?").bind(attemptId).all();
   return Object.fromEntries(r.results.map((x) => [x.question_id, { selected: x.selected_option, correct_option: x.correct_option, explanation: x.explanation }]));
+}
+
+async function rzApi(env, path, method = "GET", body) { return fetch("https://api.razorpay.com/v1" + path, { method, headers: { "Content-Type": "application/json", Authorization: "Basic " + btoa(env.RAZORPAY_KEY_ID + ":" + env.RAZORPAY_KEY_SECRET) }, body: body ? JSON.stringify(body) : undefined }); }
+function dbTime(unix) { return unix ? new Date(unix * 1000).toISOString().replace("T", " ").slice(0, 19) : null; }
+async function syncSub(env, subId) {
+  const r = await rzApi(env, "/subscriptions/" + subId); if (!r.ok) return null; const sv = await r.json();
+  await env.DB.prepare("UPDATE subscriptions SET status=?,current_end=COALESCE(?,current_end),updated_at=? WHERE razorpay_subscription_id=?").bind(sv.status, dbTime(sv.current_end), new Date().toISOString(), subId).run(); return sv;
+}
+async function resequence(env, qid) {
+  const rows = (await env.DB.prepare("SELECT x.question_id id,COALESCE(x.section,q.subject) sec,x.question_order o FROM quiz_questions x JOIN questions q ON q.id=x.question_id WHERE x.quiz_id=? ORDER BY x.question_order").bind(qid).all()).results;
+  const first = new Map(); rows.forEach((r) => { if (!first.has(r.sec)) first.set(r.sec, r.o); });
+  rows.sort((p, q) => first.get(p.sec) - first.get(q.sec) || p.o - q.o);
+  const st = rows.map((r, i) => env.DB.prepare("UPDATE quiz_questions SET question_order=? WHERE quiz_id=? AND question_id=?").bind(i, qid, r.id));
+  for (let i = 0; i < st.length; i += 50) await env.DB.batch(st.slice(i, i + 50));
 }
