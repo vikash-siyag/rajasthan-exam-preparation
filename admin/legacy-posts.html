@@ -1,0 +1,595 @@
+
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#741b36">
+<meta name="robots" content="noindex,nofollow">
+<title>Admin Dashboard | Rajasthan Exam Preparation</title>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f4f2;color:#292027;font-family:Arial,sans-serif}
+button,input,textarea,select{font:inherit}
+button{cursor:pointer;border:0;border-radius:8px;padding:11px 15px;background:#741b36;color:#fff;font-weight:700}
+button:disabled{opacity:.6;cursor:not-allowed}
+input,textarea,select{width:100%;padding:12px;border:1px solid #ddd;border-radius:8px;background:#fff}
+textarea{min-height:130px;resize:vertical}
+label{display:block;font-weight:700;font-size:13px;margin:14px 0 7px}
+.hidden{display:none!important}
+.layout{min-height:100vh}
+.topbar{background:#741b36;color:white;padding:17px 22px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.brand{font-weight:800;font-size:19px}
+.topbar small{opacity:.8}
+.container{max-width:1150px;margin:25px auto;padding:0 16px}
+.card{background:white;border-radius:13px;padding:20px;box-shadow:0 5px 25px #4210210b;margin-bottom:18px}
+.login-card{max-width:440px;margin:55px auto}
+h1{font-size:25px;margin:0 0 10px}
+h2{font-size:19px;margin:0 0 15px}
+.desc{color:#766b70;font-size:13px;line-height:1.6}
+.tabs{display:flex;gap:8px;margin:20px 0}
+.tabs button{flex:1}
+.inactive{background:#f4e9ed;color:#741b36}
+form>button{margin-top:18px}
+.status{padding:12px;border-radius:8px;background:#f8f0f2;margin-top:14px;font-size:13px;overflow-wrap:anywhere}
+.error{color:#a02035;background:#fff0f1}
+.success{color:#176b3b;background:#eef9f1}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin:18px 0}
+.stat{background:#fff;padding:18px;border-radius:12px;box-shadow:0 4px 20px #42102108}
+.stat strong{display:block;font-size:27px;color:#741b36;margin-top:8px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:15px}
+.toolbar input{flex:1;min-width:180px}
+.post-list{display:grid;gap:10px}
+.post{border:1px solid #eee;border-radius:10px;padding:15px;display:flex;justify-content:space-between;gap:15px;align-items:center}
+.post h3{margin:0 0 7px;font-size:16px;overflow-wrap:anywhere}
+.meta{font-size:12px;color:#777;line-height:1.7}
+.actions{display:flex;gap:7px;flex-wrap:wrap}
+.secondary{background:#eee;color:#4a3540}
+.danger{background:#a52a3f}
+.green{background:#176b3b}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.form-actions{display:flex;gap:10px;flex-wrap:wrap}
+.empty{text-align:center;padding:30px;color:#777}
+.muted{font-size:12px;color:#777;line-height:1.6}
+@media(max-width:650px){
+ .stats{grid-template-columns:1fr 1fr}
+ .post{display:block}
+ .actions{margin-top:12px}
+ .grid2{grid-template-columns:1fr}
+ .topbar{padding:14px}
+}
+.rtb{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.rtb button{padding:8px 11px;font-size:13px;background:#f4e9ed;color:#741b36}.article-prev{line-height:1.9}.article-prev img{max-width:100%}.article-prev table{border-collapse:collapse}.article-prev td,.article-prev th{border:1px solid #ddd;padding:6px 9px}.article-prev blockquote{border-left:4px solid #C89B3C;margin:10px 0;padding:4px 12px;background:#faf6ea}
+</style>
+</head>
+
+<body><p style="margin:8px 12px"><a href="/admin/posts.html"><b>✏️ Posts Manager (नया) →</b></a> &nbsp; <a href="/admin/quiz.html"><b>🎯 Quiz Manager →</b></a></p>
+
+<header class="topbar">
+ <div>
+  <div class="brand">RE | Rajasthan Exam</div>
+  <small>Administration Panel</small>
+ </div>
+ <button id="logoutBtn" class="hidden">Logout</button>
+</header>
+
+<section id="auth" class="container">
+ <main class="card login-card">
+  <h1>Admin Login</h1>
+  <p class="desc">राजस्थान प्रतियोगी परीक्षा प्लेटफॉर्म का सुरक्षित प्रशासनिक पैनल।</p>
+
+  <div class="tabs">
+   <button id="loginTab">Admin Login</button>
+   <button id="setupTab" class="inactive">First Setup</button>
+  </div>
+
+  <form id="loginForm">
+   <label>Email Address</label>
+   <input id="loginEmail" type="email" required autocomplete="username">
+
+   <label>Password</label>
+   <input id="loginPassword" type="password" required autocomplete="current-password">
+
+   <button type="submit">Login to Dashboard</button>
+  </form>
+
+  <form id="setupForm" class="hidden">
+   <label>Admin Setup Secret</label>
+   <input id="setupKey" type="password" required autocomplete="off">
+
+   <label>Admin Name</label>
+   <input id="adminName" required minlength="2" maxlength="80">
+
+   <label>Email Address</label>
+   <input id="adminEmail" type="email" required>
+
+   <label>Create Password (minimum 12 characters)</label>
+   <input id="adminPassword" type="password" required minlength="12" maxlength="128">
+
+   <button type="submit">Create First Admin</button>
+   <p class="muted">पहला Admin account केवल एक बार बनाया जा सकता है। Setup Secret और Password साझा न करें।</p>
+  </form>
+
+  <div id="authStatus" class="status" role="status">API connection तैयार है।</div>
+ </main>
+</section>
+
+<section id="dashboard" class="hidden">
+ <div class="container">
+
+  <div class="card">
+   <h1 id="welcome">Welcome Admin</h1>
+   <p id="adminEmailView" class="desc"></p>
+   <p class="desc">यहाँ से अपनी वेबसाइट के Articles और SEO Content को Manage करें।</p>
+  </div>
+
+  <div class="stats">
+   <div class="stat">Total Posts<strong id="totalPosts">0</strong></div>
+   <div class="stat">Published<strong id="publishedPosts">0</strong></div>
+   <div class="stat">Drafts<strong id="draftPosts">0</strong></div>
+  </div>
+
+  <div id="dashboardStatus" class="status hidden"></div>
+
+  <section class="card">
+   <div class="toolbar">
+    <h2 style="margin:0">Posts Management</h2>
+    <button id="newPostBtn">+ New Post</button>
+   </div>
+
+   <div class="toolbar">
+    <input id="searchPosts" type="search" placeholder="Search posts by title or slug...">
+    <select id="filterStatus" style="max-width:170px">
+     <option value="all">All Status</option>
+     <option value="published">Published</option>
+     <option value="draft">Draft</option>
+     <option value="archived">Archived</option>
+    </select>
+   </div>
+
+   <div id="postList" class="post-list">
+    <div class="empty">Loading posts...</div>
+   </div>
+  </section>
+
+  <section id="editor" class="card hidden">
+   <h2 id="editorTitle">Create New Post</h2>
+
+   <form id="postForm">
+    <input id="postId" type="hidden">
+
+    <label>Post Title *</label>
+    <input id="postTitle" maxlength="250" required placeholder="Enter article title">
+
+    <label>URL Slug *</label>
+    <input id="postSlug" maxlength="200" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="example-rajasthan-exam">
+    <p class="muted">केवल lowercase English letters, numbers और hyphen इस्तेमाल करें।</p>
+
+    <div class="grid2">
+     <div>
+      <label>Category</label>
+      <select id="postCategory">
+       <option value="">No Category</option>
+      </select>
+     </div>
+     <div>
+      <label>Post Status</label>
+      <select id="postStatus">
+       <option value="draft">Draft</option>
+       <option value="published">Published</option>
+       <option value="archived">Archived</option>
+      </select>
+     </div>
+    </div>
+
+    <label>Short Excerpt</label>
+    <textarea id="postExcerpt" maxlength="1000" style="min-height:80px" placeholder="Short description of article"></textarea>
+
+    <label>Article Content * <small class="desc">(toolbar से format करें)</small></label>
+    <div id="tb" class="rtb"><button type="button" data-c="b"><b>B</b></button><button type="button" data-c="i"><i>I</i></button><button type="button" data-c="h2">H2</button><button type="button" data-c="h3">H3</button><button type="button" data-c="ul">• List</button><button type="button" data-c="ol">1. List</button><button type="button" data-c="q">❝ Quote</button><button type="button" data-c="a">🔗 Link</button><button type="button" data-c="img">🖼 Image URL</button><button type="button" data-c="tbl">▦ Table</button></div>
+    <textarea id="postBody" style="min-height:320px" placeholder="Write your complete article content here..." required></textarea>
+    <div class="rtb"><button type="button" id="prevBtn" class="inactive">👁 Preview</button><button type="button" id="imgUp" class="inactive">⬆ Image upload</button><button type="button" id="pdfUp" class="inactive">⬆ PDF upload</button></div>
+    <div id="preview" class="hidden card article-prev"></div><input type="file" id="fileIn" hidden>
+
+    <h2 style="margin-top:25px">Featured Image & Indexing</h2>
+    <label>Featured image URL (https://…)</label><input id="featuredImage" placeholder="https://…"><div class="rtb"><button type="button" id="featUp" class="inactive">⬆ Upload featured image</button></div>
+    <label>Canonical URL (खाली = अपने-आप)</label><input id="canonicalUrl" placeholder="https://…">
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="noindexBox" style="width:auto"> Search engines में index न करें (noindex)</label>
+    <h2 style="margin-top:25px">SEO Settings</h2>
+
+    <label>SEO Title</label>
+    <input id="seoTitle" maxlength="250" placeholder="SEO optimized title">
+
+    <label>Meta Description</label>
+    <textarea id="seoDescription" maxlength="320" style="min-height:80px" placeholder="Write SEO meta description"></textarea>
+
+    <div class="form-actions">
+     <button id="savePostBtn" type="submit">Save Post</button>
+     <button id="cancelEditBtn" type="button" class="secondary">Cancel</button>
+    </div>
+   </form>
+  </section>
+
+ </div>
+</section>
+
+<script>
+const API = "https://rajasthan-exam-preparation-api.vsiyag2.workers.dev";
+const TOKEN_KEY = "rep_admin_session";
+const $ = id => document.getElementById(id);
+
+let posts = [];
+let categories = [];
+
+function setStatus(id, text, type="") {
+ const el = $(id);
+ el.textContent = text;
+ el.className = "status" + (type ? " " + type : "");
+ el.classList.remove("hidden");
+}
+
+function getToken() {
+ return sessionStorage.getItem(TOKEN_KEY) || "";
+}
+
+async function api(path, options={}) {
+ const headers = {
+  "Content-Type":"application/json",
+  ...(options.headers || {})
+ };
+
+ const token = getToken();
+ if (token) headers.Authorization = "Bearer " + token;
+
+ const result = await fetch(API + path, {
+  ...options,
+  headers
+ });
+
+ const data = await result.json().catch(() => ({}));
+
+ if (!result.ok || data.ok === false) {
+  throw new Error(data.error || "Request failed: " + result.status);
+ }
+
+ return data;
+}
+
+function showAuth() {
+ $("auth").classList.remove("hidden");
+ $("dashboard").classList.add("hidden");
+ $("logoutBtn").classList.add("hidden");
+}
+
+function showDashboard(admin) {
+ $("auth").classList.add("hidden");
+ $("dashboard").classList.remove("hidden");
+ $("logoutBtn").classList.remove("hidden");
+ $("welcome").textContent = "Welcome, " + admin.name;
+ $("adminEmailView").textContent = admin.email;
+}
+
+function switchTab(setup) {
+ $("loginForm").classList.toggle("hidden", setup);
+ $("setupForm").classList.toggle("hidden", !setup);
+ $("loginTab").classList.toggle("inactive", setup);
+ $("setupTab").classList.toggle("inactive", !setup);
+ $("authStatus").textContent = setup
+  ? "पहला Admin account बनाने के लिए विवरण भरें।"
+  : "अपने Admin credentials से Login करें।";
+ $("authStatus").className = "status";
+}
+
+$("loginTab").onclick = () => switchTab(false);
+$("setupTab").onclick = () => switchTab(true);
+
+// Setup
+$("setupForm").addEventListener("submit", async event => {
+ event.preventDefault();
+ const button = $("setupForm").querySelector("button");
+ button.disabled = true;
+
+ try {
+  const result = await api("/api/admin/setup", {
+   method:"POST",
+   headers:{"X-Admin-Setup-Key":$("setupKey").value},
+   body:JSON.stringify({
+    name:$("adminName").value.trim(),
+    email:$("adminEmail").value.trim(),
+    password:$("adminPassword").value
+   })
+  });
+
+  $("setupKey").value = "";
+  $("adminPassword").value = "";
+  $("loginEmail").value = $("adminEmail").value;
+  switchTab(false);
+  setStatus("authStatus", result.message + " अब Login करें।", "success");
+ } catch(error) {
+  setStatus("authStatus", error.message, "error");
+ } finally {
+  button.disabled = false;
+ }
+});
+
+// Login
+$("loginForm").addEventListener("submit", async event => {
+ event.preventDefault();
+ const button = $("loginForm").querySelector("button");
+ button.disabled = true;
+
+ try {
+  const result = await api("/api/admin/login", {
+   method:"POST",
+   body:JSON.stringify({
+    email:$("loginEmail").value.trim(),
+    password:$("loginPassword").value
+   })
+  });
+
+  sessionStorage.setItem(TOKEN_KEY, result.token);
+  showDashboard(result.admin);
+  await loadDashboard();
+ } catch(error) {
+  setStatus("authStatus", error.message, "error");
+ } finally {
+  button.disabled = false;
+ }
+});
+
+// Logout
+$("logoutBtn").onclick = async () => {
+ try {
+  await api("/api/admin/logout", {method:"POST"});
+ } catch(error) {}
+
+ sessionStorage.removeItem(TOKEN_KEY);
+ $("loginPassword").value = "";
+ showAuth();
+ switchTab(false);
+};
+
+// Load dashboard data
+async function loadDashboard() {
+ try {
+  const [postData, categoryData] = await Promise.all([
+   api("/api/admin/posts"),
+   api("/api/admin/categories")
+  ]);
+
+  posts = postData.posts || [];
+  categories = categoryData.categories || [];
+
+  renderCategories();
+  renderPosts();
+  setStatus("dashboardStatus", "Dashboard data successfully loaded.", "success");
+ } catch(error) {
+  setStatus("dashboardStatus", error.message, "error");
+ }
+}
+
+function renderCategories(selected="") {
+ const select = $("postCategory");
+ select.replaceChildren();
+
+ const none = document.createElement("option");
+ none.value = "";
+ none.textContent = "No Category";
+ select.appendChild(none);
+
+ categories.forEach(category => {
+  const option = document.createElement("option");
+  option.value = category.id;
+  option.textContent = category.name;
+  select.appendChild(option);
+ });
+
+ select.value = selected ? String(selected) : "";
+}
+
+function renderPosts() {
+ const list = $("postList");
+ const search = $("searchPosts").value.toLowerCase().trim();
+ const filter = $("filterStatus").value;
+
+ const filtered = posts.filter(post => {
+  const matchesSearch =
+   String(post.title || "").toLowerCase().includes(search) ||
+   String(post.slug || "").toLowerCase().includes(search);
+
+  return matchesSearch && (filter === "all" || post.status === filter);
+ });
+
+ $("totalPosts").textContent = posts.length;
+ $("publishedPosts").textContent = posts.filter(p => p.status === "published").length;
+ $("draftPosts").textContent = posts.filter(p => p.status === "draft").length;
+
+ list.replaceChildren();
+
+ if (!filtered.length) {
+  const empty = document.createElement("div");
+  empty.className = "empty";
+  empty.textContent = "कोई Post नहीं मिला। New Post पर क्लिक करके पहला Article बनाएँ।";
+  list.appendChild(empty);
+  return;
+ }
+
+ filtered.forEach(post => {
+  const card = document.createElement("article");
+  card.className = "post";
+
+  const info = document.createElement("div");
+  const title = document.createElement("h3");
+  title.textContent = post.title;
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.textContent = "/" + post.slug + " • " +
+   (post.category_name || "No Category") + " • " +
+   String(post.status || "").toUpperCase();
+
+  info.append(title, meta);
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+
+  const edit = document.createElement("button");
+  edit.textContent = "Edit";
+  edit.className = "secondary";
+  edit.onclick = () => editPost(post.id);
+
+  const del = document.createElement("button");
+  del.textContent = "Delete";
+  del.className = "danger";
+  del.onclick = () => deletePost(post.id);
+
+  actions.append(edit, del);
+  card.append(info, actions);
+  list.appendChild(card);
+ });
+}
+
+// New Post
+function newPost() {
+ $("postForm").reset();
+ $("postId").value = "";
+ $("editorTitle").textContent = "Create New Post";
+ $("savePostBtn").textContent = "Save Post";
+ $("postStatus").value = "draft";
+ renderCategories();
+ $("editor").classList.remove("hidden");
+ $("editor").scrollIntoView({behavior:"smooth"});
+}
+
+$("newPostBtn").onclick = newPost;
+
+// Edit Post
+async function editPost(id) {
+ try {
+  const result = await api("/api/admin/posts/" + id);
+  const post = result.post;
+
+  $("postId").value = post.id;
+  $("postTitle").value = post.title || "";
+  $("postSlug").value = post.slug || "";
+  $("postExcerpt").value = post.excerpt || "";
+  $("postBody").value = post.body || "";
+  $("postStatus").value = post.status || "draft";
+  $("seoTitle").value = post.seo_title || "";
+  $("seoDescription").value = post.seo_description || "";
+
+  try { const mm = (await api("/api/admin/post-meta/" + id)).meta || {}; $("featuredImage").value = mm.featured_image || ""; $("canonicalUrl").value = mm.canonical_url || ""; $("noindexBox").checked = !!mm.noindex; } catch (e) {}
+  renderCategories(post.category_id);
+  $("editorTitle").textContent = "Edit Post #" + post.id;
+  $("savePostBtn").textContent = "Update Post";
+  $("editor").classList.remove("hidden");
+  $("editor").scrollIntoView({behavior:"smooth"});
+ } catch(error) {
+  setStatus("dashboardStatus", error.message, "error");
+ }
+}
+
+// Save / Update
+$("postForm").addEventListener("submit", async event => {
+ event.preventDefault();
+
+ const id = $("postId").value;
+ const button = $("savePostBtn");
+ button.disabled = true;
+ button.textContent = "Saving...";
+
+ const payload = {
+  title:$("postTitle").value.trim(),
+  slug:$("postSlug").value.trim().toLowerCase(),
+  excerpt:$("postExcerpt").value,
+  body:$("postBody").value,
+  category_id:$("postCategory").value || null,
+  status:$("postStatus").value,
+  seo_title:$("seoTitle").value,
+  seo_description:$("seoDescription").value
+ };
+
+ try {
+  const saved = await api(id ? "/api/admin/posts/" + id : "/api/admin/posts", {
+   method:id ? "PUT" : "POST",
+   body:JSON.stringify(payload)
+  });
+  await api("/api/admin/post-meta/" + (id || saved.id), {method:"PUT", body:JSON.stringify({featured_image:$("featuredImage").value.trim(), canonical_url:$("canonicalUrl").value.trim(), noindex:$("noindexBox").checked})});
+
+  $("editor").classList.add("hidden");
+  $("postForm").reset();
+  await loadDashboard();
+  setStatus("dashboardStatus", id ? "Post updated successfully." : "New Post created successfully.", "success");
+ } catch(error) {
+  setStatus("dashboardStatus", error.message, "error");
+ } finally {
+  button.disabled = false;
+  button.textContent = id ? "Update Post" : "Save Post";
+ }
+});
+
+// Delete
+async function deletePost(id) {
+ if (!confirm("क्या आप इस Post को हमेशा के लिए Delete करना चाहते हैं?")) return;
+
+ try {
+  await api("/api/admin/posts/" + id, {method:"DELETE"});
+  await loadDashboard();
+  setStatus("dashboardStatus", "Post deleted successfully.", "success");
+ } catch(error) {
+  setStatus("dashboardStatus", error.message, "error");
+ }
+}
+
+$("cancelEditBtn").onclick = () => {
+ $("editor").classList.add("hidden");
+};
+
+$("searchPosts").addEventListener("input", renderPosts);
+$("filterStatus").addEventListener("change", renderPosts);
+
+// Restore session
+function mdToHtml(src){const e=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+ const inl=s=>e(s).replace(/!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)/g,'<img src="$2" alt="$1" loading="lazy">').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[^\s)]*)\)/g,'<a href="$2" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<i>$2</i>");
+ return String(src||"").replace(/\r/g,"").split(/\n{2,}/).map(b=>{const L=b.split("\n").filter(x=>x.trim()!=="");if(!L.length)return"";
+  if(/^### /.test(L[0]))return"<h3>"+inl(L[0].slice(4))+"</h3>"+(L.length>1?"<p>"+L.slice(1).map(inl).join("<br>")+"</p>":"");
+  if(/^## /.test(L[0]))return"<h2>"+inl(L[0].slice(3))+"</h2>"+(L.length>1?"<p>"+L.slice(1).map(inl).join("<br>")+"</p>":"");
+  if(L.every(x=>/^- /.test(x)))return"<ul>"+L.map(x=>"<li>"+inl(x.slice(2))+"</li>").join("")+"</ul>";
+  if(L.every(x=>/^\d+\. /.test(x)))return"<ol>"+L.map(x=>"<li>"+inl(x.replace(/^\d+\. /,""))+"</li>").join("")+"</ol>";
+  if(L.every(x=>/^> ?/.test(x)))return"<blockquote>"+L.map(x=>inl(x.replace(/^> ?/,""))).join("<br>")+"</blockquote>";
+  if(L.every(x=>/^\|/.test(x))){const R=L.filter(x=>!/^\|\s*:?-+/.test(x)).map(x=>x.replace(/^\||\|$/g,"").split("|").map(c=>c.trim()));return'<div class="tw"><table>'+R.map((r,i)=>"<tr>"+r.map(c=>(i?"<td>":"<th>")+inl(c)+(i?"</td>":"</th>")).join("")+"</tr>").join("")+"</table></div>"}
+  return"<p>"+L.map(inl).join("<br>")+"</p>"}).join("\n")}
+
+(function(){const ta=$("postBody");
+ const wrap=(a,b,ph)=>{const s=ta.selectionStart,e=ta.selectionEnd,t=ta.value.slice(s,e)||ph;ta.setRangeText(a+t+b,s,e,"end");ta.focus()};
+ const pre=p=>{const s=ta.selectionStart,e=ta.selectionEnd,t=(ta.value.slice(s,e)||"आइटम").split("\n").map((l,i)=>(typeof p==="function"?p(i):p)+l).join("\n");ta.setRangeText((s&&ta.value[s-1]!=="\n"?"\n\n":"")+t+"\n\n",s,e,"end");ta.focus()};
+ const C={b:()=>wrap("**","**","bold"),i:()=>wrap("*","*","italic"),h2:()=>pre("## "),h3:()=>pre("### "),ul:()=>pre("- "),ol:()=>pre(i=>(i+1)+". "),q:()=>pre("> "),
+  a:()=>{const u=prompt("Link URL (https://…)");if(u)wrap("[","]("+u+")","लिंक टेक्स्ट")},img:()=>{const u=prompt("Image URL (https://…)");if(u&&/^https:\/\//.test(u))wrap("![","]("+u+")","image")},
+  tbl:()=>wrap("\n\n| Heading 1 | Heading 2 |\n|---|---|\n| Cell 1 | Cell 2 |\n| Cell 3 | Cell 4 |\n\n","","")};
+ $("tb").addEventListener("click",e=>{const c=e.target.closest("button")?.dataset.c;if(c)C[c]()});
+ $("prevBtn").onclick=()=>{const p=$("preview");p.classList.toggle("hidden");if(!p.classList.contains("hidden"))p.innerHTML=mdToHtml(ta.value)};
+ ta.addEventListener("input",()=>{if(!$("preview").classList.contains("hidden"))$("preview").innerHTML=mdToHtml(ta.value)});
+ const up=(accept,done)=>{const f=$("fileIn");f.accept=accept;f.value="";f.onchange=async()=>{const file=f.files[0];if(!file)return;try{const r=await fetch(API+"/api/admin/upload",{method:"POST",headers:{Authorization:"Bearer "+getToken(),"Content-Type":file.type},body:file});const d=await r.json();if(!d.ok)throw new Error(d.error);done(d.url);setStatus("dashboardStatus","File upload हो गई।","success")}catch(e){alert(e.message)}};f.click()};
+ $("imgUp").onclick=()=>up("image/png,image/jpeg,image/webp",u=>wrap("![","]("+u+")","image"));
+ $("pdfUp").onclick=()=>up("application/pdf",u=>wrap("[","]("+u+")","PDF डाउनलोड करें"));
+ $("featUp").onclick=()=>up("image/png,image/jpeg,image/webp",u=>{$("featuredImage").value=u});
+})();
+
+(async function restoreSession() {
+ const token = getToken();
+ if (!token) return;
+
+ try {
+  const result = await api("/api/admin/me");
+  showDashboard(result.admin);
+  await loadDashboard();
+ } catch(error) {
+  sessionStorage.removeItem(TOKEN_KEY);
+  showAuth();
+  setStatus("authStatus", "Session expire हो गया। कृपया दोबारा Login करें।", "error");
+ }
+})();
+</script>
+
+</body>
+</html>
