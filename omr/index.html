@@ -52,7 +52,7 @@ async function exam(id){show(el("p",{class:"muted"},"Loading…"));
   if(e.status!=="open")return show(back(),el("div",{class:"card"},"Submissions are closed for this exam."));
   const vr=d.verification;
   if(!vr||vr.status==="rejected")return verifyView(e,vr);
-  if(vr.status==="pending")return pendingView(e,vr);
+  if(vr.status==="pending")return pendingView(e,vr,d.files_enabled);
   if(d.draft&&d.draft.confirmed)return sheet(id);
   shifts(e,d.shifts)}catch(x){if(!x.auth)show(back(),el("p",{class:"err"},x.message))}}
 const back=()=>el("button",{class:"lnk",on:{click:home}},"← All examinations");
@@ -66,10 +66,11 @@ function verifyView(e,old){const f={};const inp=(k,ph,t="text",ac)=>(f[k]=el("in
   el("p",{class:"muted"},"This is a self-declaration reviewed by the admin. Your application number and date of birth are stored only as a secure hash (never in plain text). We do not access the RSSB website."),
   f.application_no,el("label",{},"Date of birth"),f.dob,f.name,f.roll_no,err,btn))}
 
-function pendingView(e,vr){const msg=el("p",{}),fi=el("input",{type:"file",accept:"image/jpeg,image/png,application/pdf"});
+function pendingView(e,vr,files){const msg=el("p",{}),fi=el("input",{type:"file",accept:"image/jpeg,image/png,application/pdf"}),li=el("input",{placeholder:"Google Drive / file link (https://…)"});
+ const sendLink=async()=>{msg.className="muted";msg.textContent="Saving…";try{await api("/api/omr/verifications/"+vr.id+"/proof-link",{method:"POST",json:{url:li.value}});msg.className="okk";msg.textContent="Link saved. The admin will review it."}catch(x){msg.className="err";msg.textContent=x.message}};
  const up=async()=>{if(!fi.files[0])return;const fd=new FormData();fd.set("file",fi.files[0]);msg.className="";msg.textContent="Uploading…";try{const r=await raw("/api/omr/verifications/"+vr.id+"/proof",{method:"POST",body:fd});const d=await r.json();if(!d.ok)throw new Error(d.error);msg.className="okk";msg.textContent="Uploaded. The admin will review it."}catch(x){msg.className="err";msg.textContent=x.message}};
  show(back(),stepper(0),examHead(e),el("div",{class:"card"},el("h2",{style:"margin-top:0"},"⏳ Verification pending"),el("p",{},"Name: ",el("b",{},vr.name)," · Application ending ",el("b",{},"…"+vr.app_last4)),el("p",{},"The admin will review your request. Once approved you can continue."),
-  el("p",{class:"muted"},"Optional: upload your admit card (JPG/PNG/PDF, max 5 MB) to speed up approval. It is stored privately and visible only to the admin."),fi,el("button",{class:"btn big gh",on:{click:up}},"Upload admit card"),msg,el("button",{class:"btn big",on:{click:()=>exam(e.id)}},"Check status")))}
+  files?[el("p",{class:"muted"},"Optional: upload your admit card (JPG/PNG/PDF, max 5 MB) to speed up approval. It is stored privately and visible only to the admin."),fi,el("button",{class:"btn big gh",on:{click:up}},"Upload admit card")]:[el("p",{class:"muted"},"Optional: paste a link to your admit card (Google Drive → Share → Anyone with the link). Only the admin sees it."),li,el("button",{class:"btn big gh",on:{click:sendLink}},"Save admit-card link")],msg,el("button",{class:"btn big",on:{click:()=>exam(e.id)}},"Check status")))}
 
 function shifts(e,list){show(back(),stepper(1),examHead(e),el("h2",{class:"sec"},"Select your exam shift"),list.length?list.map(s=>el("button",{class:"sr",on:{click:()=>series(e,s)}},el("div",{class:"sym"},"🕘"),el("div",{},el("b",{},s.name),s.shift_date?el("div",{class:"muted"},s.shift_date):null))):el("div",{class:"card"},"No shifts configured yet."))}
 
@@ -79,11 +80,11 @@ async function series(e,s){show(el("p",{class:"muted"},"Loading…"));try{const 
 
 async function blobURL(path){const r=await raw(path);if(!r.ok)throw new Error("Could not load file");return URL.createObjectURL(await r.blob())}
 async function preview(e,s,x){const img=el("img",{class:"pv",alt:"First page of question paper, series "+x.code}),err=el("p",{class:"err"});
- if(x.has_preview)blobURL("/api/omr/preview/"+x.id).then(u=>img.src=u).catch(()=>err.textContent="Preview could not be loaded.");
+ if(x.preview_url){img.src=x.preview_url;img.referrerPolicy="no-referrer";img.onerror=()=>err.textContent="Preview image could not be loaded. Match the series code and symbol printed on your booklet, or tell the admin."}else if(x.has_preview)blobURL("/api/omr/preview/"+x.id).then(u=>img.src=u).catch(()=>err.textContent="Preview could not be loaded.");
  const conf=async yes=>{err.textContent="";try{if(!yes){await api("/api/omr/exams/"+e.id+"/confirm-paper",{method:"POST",json:{confirmed:false}});return series(e,s)}await api("/api/omr/exams/"+e.id+"/confirm-paper",{method:"POST",json:{confirmed:true,shift_id:s.id,series_id:x.id}});sheet(e.id)}catch(z){fail(z,err)}};
  show(el("button",{class:"lnk",on:{click:()=>series(e,s)}},"← Other series"),stepper(2),el("div",{class:"card"},el("div",{style:"display:flex;gap:12px;align-items:center"},el("div",{class:"sym",style:"font-size:42px"},x.symbol||"📄"),el("div",{},el("b",{style:"font-size:22px;font-family:Rajdhani,sans-serif"},"Series "+x.code),el("div",{class:"muted"},s.name)))),
   x.has_preview?img:el("div",{class:"warn"},"The admin has not uploaded a first-page preview for this series. Match the series code and symbol printed on your booklet."),
-  x.has_pdf?el("button",{class:"lnk",on:{click:async()=>{try{window.open(await blobURL("/api/omr/paper/"+x.id),"_blank")}catch{err.textContent="Could not open the paper PDF."}}}},"Open full question paper (PDF)"):null,
+  x.has_pdf?el("button",{class:"lnk",on:{click:async()=>{try{window.open(x.paper_url||await blobURL("/api/omr/paper/"+x.id),"_blank","noopener")}catch{err.textContent="Could not open the paper PDF."}}}},"Open full question paper (PDF)"):null,
   el("div",{class:"warn"},"Check the series code, the printed symbol and the first questions. This is your own confirmation, not official RSSB verification."),err,
   el("button",{class:"btn big yes",on:{click:()=>conf(true)}},"Yes, this is my question paper. (हाँ, यही मेरा प्रश्नपत्र है)"),el("button",{class:"btn big no",on:{click:()=>conf(false)}},"No, this is not my question paper. (नहीं)"))}
 
