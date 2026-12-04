@@ -2,7 +2,7 @@
 // analysis, normalization, rescoring, audit.
 import { parseFraction, scoreSubmission, finalize, normalizedFrom } from "./omr-score.js";
 import { parseKeyFile, validateRows } from "./omr-import.js";
-import { readUpload, now, num } from "./omr.js";
+import { readUpload, now, num, isLink, normalizeLink } from "./omr.js";
 
 const SCORING = ["total_questions", "max_marks", "correct_marks", "negative_num", "negative_den", "unattempted_marks", "has_option_e", "e_marks", "special_rules", "qualify_percent", "qualify_basis"];
 const exprOf = (e) => (e.negative_den === 1 ? String(e.negative_num) : `${e.negative_num}/${e.negative_den}`);
@@ -216,11 +216,28 @@ export async function adminRoutes(c) {
     await c.audit(a.id, "file.upload", kind, id, { key, bytes: f.buf.byteLength });
     return ok({ key });
   }
+  // External links (Google Drive / any https file) as an alternative to R2 uploads.
+  if (path === P + "/links" && m === "PUT") {
+    const b = await c.body() || {}, tbl = b.target === "shift" ? "omr_shifts" : b.target === "series" ? "omr_series" : null; if (!tbl) return bad("Invalid target");
+    const row = await DB.prepare(`SELECT paper_pdf_key,preview_key FROM ${tbl} WHERE id=?`).bind(num(b.id)).first(); if (!row) return bad("Not found", 404);
+    const sets = [], args = [];
+    for (const [field, col, kind] of [["paper_url", "paper_pdf_key", "pdf"], ["preview_url", "preview_key", "image"]]) {
+      if (b[field] === undefined) continue;
+      const l = normalizeLink(b[field], kind); if (l.error) return bad(`${field === "paper_url" ? "Question paper" : "Preview"} link: ${l.error}`);
+      sets.push(col + "=?"); args.push(l.value);
+      if (row[col] && !isLink(row[col]) && env.FILES) await env.FILES.delete(row[col]).catch(() => {});
+    }
+    if (!sets.length) return bad("Nothing to update");
+    await DB.prepare(`UPDATE ${tbl} SET ${sets.join(",")} WHERE id=?`).bind(...args, num(b.id)).run();
+    await c.audit(a.id, "file.link", b.target, b.id, { fields: sets.map((x) => x.split("=")[0]) });
+    return ok();
+  }
   r = path.match(/^\/api\/admin\/omr\/(series|shifts)\/(\d+)\/file$/);
   if (r && m === "GET") {
-    const no = r2("File"); if (no) return no;
     const col = q.get("kind") === "pdf" ? "paper_pdf_key" : "preview_key";
     const row = await DB.prepare(`SELECT ${col} k FROM omr_${r[1]} WHERE id=?`).bind(num(r[2])).first(); if (!row || !row.k) return bad("Not uploaded", 404);
+    if (isLink(row.k)) return ok({ url: row.k });
+    const no = r2("File"); if (no) return no;
     const o = await env.FILES.get(row.k); if (!o) return bad("File missing", 404);
     return c.file(o, o.httpMetadata?.contentType || "application/octet-stream", { "Content-Disposition": "inline" });
   }
@@ -301,13 +318,14 @@ export async function adminRoutes(c) {
     if (["pending", "approved", "rejected"].includes(q.get("status"))) { w.push("v.status=?"); args.push(q.get("status")); }
     if (q.get("q")) { w.push("(v.name LIKE ? OR v.app_last4=?)"); args.push("%" + q.get("q").slice(0, 40) + "%", q.get("q").slice(0, 4)); }
     const tot = (await DB.prepare(`SELECT COUNT(*) n FROM omr_verifications v WHERE ${w.join(" AND ")}`).bind(...args).first()).n;
-    const rows = (await DB.prepare(`SELECT v.id,v.exam_id,v.name,v.app_last4,(v.roll_hash IS NOT NULL) has_roll,(v.proof_key IS NOT NULL) has_proof,v.status,v.review_note,v.created_at,v.reviewed_at,u.email FROM omr_verifications v JOIN users u ON u.id=v.user_id WHERE ${w.join(" AND ")} ORDER BY (v.status='pending') DESC,v.id DESC LIMIT ? OFFSET ?`).bind(...args, size, (page - 1) * size).all()).results;
+    const rows = (await DB.prepare(`SELECT v.id,v.exam_id,v.name,v.app_last4,(v.roll_hash IS NOT NULL) has_roll,(v.proof_key IS NOT NULL) has_proof,(CASE WHEN v.proof_key LIKE 'https://%' THEN v.proof_key END) proof_url,v.status,v.review_note,v.created_at,v.reviewed_at,u.email FROM omr_verifications v JOIN users u ON u.id=v.user_id WHERE ${w.join(" AND ")} ORDER BY (v.status='pending') DESC,v.id DESC LIMIT ? OFFSET ?`).bind(...args, size, (page - 1) * size).all()).results;
     return ok({ total: tot, page, pages: Math.max(1, Math.ceil(tot / size)), verifications: rows });
   }
   r = path.match(/^\/api\/admin\/omr\/verifications\/(\d+)\/proof$/);
   if (r && m === "GET") {
-    const no = r2("Proof"); if (no) return no;
     const v = await DB.prepare("SELECT proof_key FROM omr_verifications WHERE id=?").bind(num(r[1])).first(); if (!v || !v.proof_key) return bad("No proof uploaded", 404);
+    if (isLink(v.proof_key)) { await c.audit(a.id, "proof.view", "verification", r[1]); return ok({ url: v.proof_key }); }
+    const no = r2("Proof"); if (no) return no;
     const o = await env.FILES.get(v.proof_key); if (!o) return bad("File missing", 404);
     await c.audit(a.id, "proof.view", "verification", r[1]);
     return c.file(o, o.httpMetadata?.contentType || "application/octet-stream", { "Content-Disposition": "inline", "Cache-Control": "no-store" });

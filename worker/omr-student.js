@@ -1,6 +1,6 @@
 // Student-facing OMR API: verification -> paper confirmation -> answer entry -> one-time submission -> result.
 import { scoreSubmission, finalize, normalizedFrom, validAnswer } from "./omr-score.js";
-import { readUpload, now, num } from "./omr.js";
+import { readUpload, now, num, isLink, normalizeLink } from "./omr.js";
 
 const negExpr = (e) => (e.negative_den === 1 ? String(e.negative_num) : `${e.negative_num}/${e.negative_den}`);
 const maskName = (n) => { const p = String(n || "Student").trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0].toUpperCase()}.` : p[0]; };
@@ -41,7 +41,7 @@ export async function studentRoutes(c) {
     const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
     const shifts = (await DB.prepare("SELECT id,name,shift_date FROM omr_shifts WHERE exam_id=? AND is_active=1 ORDER BY sort_order,id").bind(e.id).all()).results;
     const v = await myVer(e.id), s = await mySub(e.id), d = await DB.prepare("SELECT series_id,paper_confirmed_at FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id).first();
-    return ok({ exam: publicExam(e), shifts, verification: v ? { id: v.id, status: v.status, note: v.review_note, has_proof: !!v.proof_key, name: v.name, app_last4: v.app_last4 } : null, submission_id: s ? s.id : null, draft: d ? { series_id: d.series_id, confirmed: !!d.paper_confirmed_at } : null });
+    return ok({ exam: publicExam(e), shifts, verification: v ? { id: v.id, status: v.status, note: v.review_note, has_proof: !!v.proof_key, name: v.name, app_last4: v.app_last4 } : null, files_enabled: !!env.FILES, submission_id: s ? s.id : null, draft: d ? { series_id: d.series_id, confirmed: !!d.paper_confirmed_at } : null });
   }
 
   // ---- identity verification (self-declared, reviewed by admin; no official API / CAPTCHA is touched) ----
@@ -88,13 +88,25 @@ export async function studentRoutes(c) {
     return ok({ uploaded: true });
   }
 
+  // ---- admit-card as a link (alternative to file upload when R2 is not enabled) ----
+  r = path.match(/^\/api\/omr\/verifications\/(\d+)\/proof-link$/);
+  if (r && m === "POST") {
+    const v = await DB.prepare("SELECT * FROM omr_verifications WHERE id=? AND user_id=?").bind(num(r[1]), u.id).first();
+    if (!v || v.status !== "pending") return bad("Verification request not found or not pending", 404);
+    if (await c.limited("omr:p:" + u.id, 8, 3600000)) return bad("Too many attempts. Try later.", 429);
+    const b = await c.body() || {}, l = normalizeLink(b.url, "pdf"); if (l.error || !l.value) return bad(l.error || "Enter the link");
+    if (v.proof_key && !isLink(v.proof_key) && env.FILES) await env.FILES.delete(v.proof_key).catch(() => {});
+    await DB.prepare("UPDATE omr_verifications SET proof_key=? WHERE id=?").bind(l.value, v.id).run();
+    return ok({ saved: true });
+  }
+
   // ---- series list + preview + paper ----
   r = path.match(/^\/api\/omr\/exams\/(\d+)\/shifts\/(\d+)\/series$/);
   if (r && m === "GET") {
     const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
     if (!(await approved(e.id))) return bad("Your identity verification is not approved yet", 403);
     const sh = await DB.prepare("SELECT id,name FROM omr_shifts WHERE id=? AND exam_id=? AND is_active=1").bind(num(r[2]), e.id).first(); if (!sh) return bad("Shift not found", 404);
-    const series = (await DB.prepare("SELECT id,code,symbol,(preview_key IS NOT NULL) has_preview,(paper_pdf_key IS NOT NULL) has_pdf FROM omr_series WHERE shift_id=? AND exam_id=? AND is_active=1 ORDER BY code").bind(sh.id, e.id).all()).results.map((x) => ({ ...x, has_preview: !!x.has_preview, has_pdf: !!x.has_pdf }));
+    const series = (await DB.prepare("SELECT id,code,symbol,(preview_key IS NOT NULL) has_preview,(paper_pdf_key IS NOT NULL) has_pdf,preview_key,paper_pdf_key FROM omr_series WHERE shift_id=? AND exam_id=? AND is_active=1 ORDER BY code").bind(sh.id, e.id).all()).results.map(({ preview_key, paper_pdf_key, ...x }) => ({ ...x, has_preview: !!x.has_preview, has_pdf: !!x.has_pdf, preview_url: isLink(preview_key) ? preview_key : null, paper_url: isLink(paper_pdf_key) ? paper_pdf_key : null }));
     return ok({ shift: sh, series });
   }
   r = path.match(/^\/api\/omr\/(preview|paper)\/(\d+)$/);
@@ -102,7 +114,7 @@ export async function studentRoutes(c) {
     if (!env.FILES) return bad("File storage not enabled", 503);
     const s = await DB.prepare("SELECT s.id,s.exam_id,s.preview_key,s.paper_pdf_key FROM omr_series s WHERE s.id=? AND s.is_active=1").bind(num(r[2])).first();
     if (!s || !(await approved(s.exam_id))) return bad("Not found", 404);
-    const key = r[1] === "preview" ? s.preview_key : s.paper_pdf_key; if (!key) return bad("Not uploaded", 404);
+    const key = r[1] === "preview" ? s.preview_key : s.paper_pdf_key; if (!key || isLink(key)) return bad("Not uploaded", 404);
     const o = await env.FILES.get(key); if (!o) return bad("File missing", 404);
     return c.file(o, o.httpMetadata?.contentType || "application/octet-stream", { "Content-Disposition": "inline" });
   }

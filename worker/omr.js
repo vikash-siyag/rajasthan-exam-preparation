@@ -32,6 +32,24 @@ export async function readUpload(file, allowed, maxBytes) {
   return { ext, buf, type: file.type };
 }
 
+// External file links (Google Drive etc.) as an alternative to R2. Only https; Drive share links are converted to direct forms.
+export const isLink = (k) => typeof k === "string" && k.startsWith("https://");
+export function normalizeLink(raw, kind) {
+  const s = String(raw ?? "").trim();
+  if (!s) return { value: null };
+  if (s.length > 600) return { error: "Link is too long" };
+  let u; try { u = new URL(s); } catch { return { error: "Enter a valid link starting with https://" }; }
+  if (u.protocol !== "https:") return { error: "Only https:// links are allowed" };
+  if (u.hostname === "drive.google.com" || u.hostname === "docs.google.com") {
+    const m = u.pathname.match(/\/d\/([\w-]+)/), id = m ? m[1] : u.searchParams.get("id");
+    if (id) {
+      if (!/^[\w-]{10,}$/.test(id)) return { error: "Invalid Google Drive link" };
+      return { value: kind === "image" ? `https://drive.google.com/thumbnail?id=${id}&sz=w1600` : `https://drive.google.com/file/d/${id}/view` };
+    }
+  }
+  return { value: u.toString() };
+}
+
 export async function handleOmr(request, env, h) {
   const url = new URL(request.url), path = url.pathname, m = request.method;
   const isAdmin = /^\/api\/admin\/omr(\/|$)/.test(path), isStu = /^\/api\/omr(\/|$)/.test(path);
