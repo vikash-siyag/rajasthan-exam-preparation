@@ -83,3 +83,12 @@ node --test tests/omr-score.test.mjs tests/omr-api.test.mjs tests/omr-export.tes
 * Identity: self-declared details + admin review against the admit card. No RSSB site/CAPTCHA is touched. Raw application number/DOB are never stored (HMAC hashes + last 4 digits only).
 * One submission per student is enforced by DB UNIQUE constraints (user, application hash, roll hash, idempotency key) + atomic batch.
 * All ranks/qualification are labelled *predicted / unofficial*.
+
+### Update 9b - extra options (migration 009)
+Run once after 008 (already applied on your production D1 by the assistant): `npx wrangler d1 execute rajasthan-exam-db --remote --file=database/migrations/009_omr_options.sql` (rollback: `database/rollback/009_omr_options_down.sql`).
+Optional secret (only for method 3 with an authorized API): `npx wrangler secret put OMR_VERIFY_API_KEY` (sent as `Authorization: Bearer ...`).
+* **Delete submission** (Submissions tab > Delete): student can submit again; or "+ remove verification" so they must verify again. Reason required, audit logged.
+* **Shift / series**: Archive/Restore (hidden from new students, existing results stay) or Delete (if submissions exist you are asked to confirm deleting them too).
+* **Home page**: Edit exam > "Show this exam on the website home page" (+ optional title).
+* **Login**: the website login token (`rep_student`) is reused by /omr/. "Remember me" = 90-day session, not ticked = 1 day, old clients = 7 days.
+* **Verification method** (Edit exam): 1 Admin reviews (admit card optional) - 2 Auto-approve (self-declared) - 3 Official admit-card check: students are sent to your official admit-card link; with an *authorized* verification API URL the server checks automatically (request: JSON `{application_no, dob, roll_no}`; success = HTTP 200 and, if set, a JSON field equal to a value); without API the student must attach the downloaded admit card and you approve. The RSSB site itself (CAPTCHA) is never scraped.

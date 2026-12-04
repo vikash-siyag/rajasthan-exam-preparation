@@ -20,7 +20,8 @@ Exam CRUD with every marking rule configurable (total Q, max marks, +marks, nega
 * Admin first-page extraction needs pdf.js from cdnjs in the admin's browser (fallback: upload preview image). Not exercised here (no internet in the test box).
 * R2 is optional: without it use the **File links** button (Google Drive/https links) for paper, preview and admit card. Drive links must be shared as 'Anyone with the link'; admit-card links are visible to the admin only, but the link target's privacy is controlled by the student's Drive sharing.
 * Identity verification is manual (no official RSSB API is used). Auto-approve mode exists but is unverified self-declaration.
-* A student's submission can never be deleted/reset by design (only invalidated). Add a deliberate admin "grant retake" only if you want to relax rule 9.
+* Admins can now delete a submission (student may resubmit) - this deliberately relaxes the one-submission rule, but only by explicit admin action with an audit-logged reason.
+* Official verification method 3 is NOT an RSSB-site integration (CAPTCHA/terms). It works with an authorized API if one exists, else via admit-card proof + admin approval. The API call path is tested only with a mocked server.
 * Admin page is desktop-first; wide tables scroll horizontally on phones. Rescore is chunked (10/request) for D1 per-request limits - the UI loops automatically.
 * Not tested on real Android devices, under load, or with Hindi PDF fonts beyond the Hind web font.
 * `wrangler deploy` replaces dashboard-only bindings: see the R2 warning in wrangler.toml.
