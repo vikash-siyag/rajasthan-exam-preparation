@@ -63,8 +63,9 @@ Rollback (deletes only OMR data): `npx wrangler d1 execute rajasthan-exam-db --r
 ```
 npx wrangler secret put OMR_HASH_SECRET      # 16+ random characters; keep it safe, never change it later
 ```
-### 3. R2 (needed ONLY for PDF/preview/admit-card upload)
-Create the bucket and bind it as `FILES` (see `wrangler.toml` comments). Without R2 everything else works, but the admin page shows "R2 not configured" and uploads return a clear 503 - nothing pretends to work.
+### 3. Files: Google Drive links (no R2 needed) or R2
+**Without R2:** on each series click **File links** and paste the Google Drive share link of the question-paper PDF and of an IMAGE of page 1 (Drive > Share > *Anyone with the link* > Viewer). Links are converted automatically; only https links are accepted. Students can also paste a link to their admit card. 
+**With R2 (optional):** create the bucket and bind it as `FILES` (see `wrangler.toml`); upload buttons then appear and admit cards are stored privately.
 ### 4. Deploy
 Worker: `npx wrangler deploy`   -   Pages: push to GitHub (auto-deploys). 
 ### 5. Admin setup (no code editing)

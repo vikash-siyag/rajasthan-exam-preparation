@@ -18,7 +18,7 @@ Exam CRUD with every marking rule configurable (total Q, max marks, +marks, nega
 * Tests ran on node:sqlite + a D1 shim and a fake R2, **not on real Cloudflare D1/R2/Workers**. Run the migration and a smoke test on a staging/preview database first.
 * Only 10-question exams were exercised; the 150-question path uses the same code (json_each batch inserts) but was not run.
 * Admin first-page extraction needs pdf.js from cdnjs in the admin's browser (fallback: upload preview image). Not exercised here (no internet in the test box).
-* R2 must be configured by you for uploads; without it uploads return a clear 503.
+* R2 is optional: without it use the **File links** button (Google Drive/https links) for paper, preview and admit card. Drive links must be shared as 'Anyone with the link'; admit-card links are visible to the admin only, but the link target's privacy is controlled by the student's Drive sharing.
 * Identity verification is manual (no official RSSB API is used). Auto-approve mode exists but is unverified self-declaration.
 * A student's submission can never be deleted/reset by design (only invalidated). Add a deliberate admin "grant retake" only if you want to relax rule 9.
 * Admin page is desktop-first; wide tables scroll horizontally on phones. Rescore is chunked (10/request) for D1 per-request limits - the UI loops automatically.
