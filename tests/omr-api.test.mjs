@@ -321,3 +321,30 @@ test("rate limiting on verification attempts", async () => {
   let last; for (let i = 0; i < 8; i++) last = await S(S3, "POST", `/exams/${e2}/verify`, { application_no: "bad", dob: "x", name: "a" });
   assert.equal(last.status, 429);
 });
+
+test("R2 not enabled: Google Drive / https links work for preview, paper and admit card", async () => {
+  const saved = env.FILES; env.FILES = undefined;
+  try {
+    const d = (await A("GET", `/exams/${exam}`)).body; assert.equal(d.files_enabled, false);
+    assert.equal((await A("PUT", "/links", { target: "series", id: se2, preview_url: "http://insecure.example/x.png" })).status, 400);
+    assert.equal((await A("PUT", "/links", { target: "series", id: se2, preview_url: "javascript:alert(1)" })).status, 400);
+    const r = await A("PUT", "/links", { target: "series", id: se2, paper_url: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing", preview_url: "https://drive.google.com/open?id=1AbCdEfGhIjKlMnOp" });
+    assert.equal(r.status, 200);
+    const l = (await S(S1, "GET", `/exams/${exam}/shifts/${sh2}/series`)).body.series[0];
+    assert.equal(l.preview_url, "https://drive.google.com/thumbnail?id=1AbCdEfGhIjKlMnOp&sz=w1600");
+    assert.equal(l.paper_url, "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view"); assert.equal(l.has_preview, true);
+    assert.ok(!("preview_key" in l));
+    assert.equal((await A("PUT", "/links", { target: "series", id: se2, preview_url: "" })).status, 200); // clear
+    assert.equal((await S(S1, "GET", `/exams/${exam}/shifts/${sh2}/series`)).body.series[0].preview_url, null);
+    // admit card as link
+    const v = db.raw.prepare("SELECT id FROM omr_verifications WHERE user_id='s4' AND status='pending'").get().id;
+    assert.equal((await call("POST", `/api/omr/verifications/${v}/proof-link`, { url: "ftp://x" }, S4)).status, 400);
+    assert.equal((await call("POST", `/api/omr/verifications/${v}/proof-link`, { url: "https://drive.google.com/file/d/1ZzYyXxWwVvUuTtSs/view" }, S4)).status, 200);
+    assert.equal((await call("POST", `/api/omr/verifications/${v}/proof-link`, { url: "https://drive.google.com/file/d/1ZzYyXxWwVvUuTtSs/view" }, S1)).status, 404); // not own
+    const list = (await A("GET", `/verifications?exam_id=${exam}&status=pending`)).body.verifications.find((x) => x.id === v);
+    assert.equal(list.proof_url, "https://drive.google.com/file/d/1ZzYyXxWwVvUuTtSs/view");
+    assert.equal((await call("GET", `/api/admin/omr/verifications/${v}/proof`, undefined, ADM)).body.url, list.proof_url);
+    assert.equal((await call("GET", `/api/admin/omr/verifications/${v}/proof`, undefined, S4)).status, 401);
+    assert.equal((await S(S4, "GET", `/exams/${exam}`)).body.files_enabled, false);
+  } finally { env.FILES = saved; }
+});
