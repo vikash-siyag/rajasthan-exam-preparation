@@ -14,7 +14,7 @@ const dateOk = (s) => !s || (/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(+new
 
 // Merge body onto existing exam row and validate EVERYTHING (marking rules are never hardcoded).
 function buildExam(b, cur) {
-  const e = { ...(cur || { total_questions: 150, max_marks: 300, duration_minutes: 180, correct_marks: 2, negative_num: 1, negative_den: 3, unattempted_marks: 0, has_option_e: 0, e_marks: 0, special_rules: null, qualify_percent: 40, qualify_basis: "final", result_visibility: "summary", leaderboard_visible: 1, rank_policy: "shared", verification_mode: "manual", export_show_name: 1, export_show_rank: 1, export_show_subjects: 1 }) };
+  const e = { ...(cur || { total_questions: 120, max_marks: 240, duration_minutes: 180, correct_marks: 2, negative_num: 1, negative_den: 3, unattempted_marks: 0, has_option_e: 0, e_marks: 0, special_rules: null, qualify_percent: 40, qualify_basis: "final", result_visibility: "summary", leaderboard_visible: 1, rank_policy: "shared", verification_mode: "manual", export_show_name: 1, export_show_rank: 1, export_show_subjects: 1 }) };
   if (b.name !== undefined || !cur) { e.name = str(b.name, 200); if (!e.name) return { error: "Examination name is required" }; }
   if (b.exam_date !== undefined) { if (!dateOk(b.exam_date)) return { error: "Exam date must be YYYY-MM-DD" }; e.exam_date = b.exam_date || null; }
   if (b.description !== undefined) e.description = str(b.description, 2000);
@@ -41,11 +41,37 @@ function buildExam(b, cur) {
 }
 const EXAM_COLS = ["name", "exam_date", "description", "instructions", "total_questions", "max_marks", "duration_minutes", "correct_marks", "negative_num", "negative_den", "unattempted_marks", "has_option_e", "e_marks", "special_rules", "qualify_percent", "qualify_basis", "result_visibility", "leaderboard_visible", "rank_policy", "verification_mode", "export_show_name", "export_show_rank", "export_show_subjects", "export_footer"];
 
+// Per-exam options: home-page visibility + verification method (manual / auto / official).
+function parseSettings(b, cur) {
+  const x = { show_on_home: 0, home_title: null, verify_official: 0, official_url: null, verify_api_url: null, verify_api_method: "POST", verify_success_field: null, verify_success_value: null, verify_name_field: null, ...(cur || {}) };
+  const s = b.settings || {};
+  const link = (v, label) => {
+    const t = String(v ?? "").trim(); if (!t) return { value: null };
+    let u; try { u = new URL(t); } catch { return { error: label + " must be a valid https:// link" }; }
+    if (u.protocol !== "https:") return { error: label + " must start with https://" };
+    if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.|\[)/i.test(u.hostname) || /\.(internal|local)$/i.test(u.hostname)) return { error: label + ": this host is not allowed" };
+    return { value: u.toString().slice(0, 500) };
+  };
+  if (s.show_on_home !== undefined) x.show_on_home = bool(s.show_on_home, 0);
+  if (s.home_title !== undefined) x.home_title = str(s.home_title, 80);
+  if (b.verification_mode !== undefined) x.verify_official = b.verification_mode === "official" ? 1 : 0;
+  for (const k of ["official_url", "verify_api_url"]) if (s[k] !== undefined) { const l = link(s[k], k === "official_url" ? "Official admit-card page link" : "Verification API URL"); if (l.error) return { error: l.error }; x[k] = l.value; }
+  if (s.verify_api_method !== undefined) x.verify_api_method = String(s.verify_api_method).toUpperCase() === "GET" ? "GET" : "POST";
+  for (const k of ["verify_success_field", "verify_success_value", "verify_name_field"]) if (s[k] !== undefined) { const t = str(s[k], 100); if (t && k !== "verify_success_value" && !/^[\w.]+$/.test(t)) return { error: "Response field names may contain only letters, digits, _ and ." }; x[k] = t; }
+  if (x.verify_official && !x.official_url && !x.verify_api_url) return { error: "Official verification needs the official admit-card page link and/or an API URL" };
+  return { x };
+}
+async function writeSettingsImpl(DB, id, x) {
+  await DB.prepare(`INSERT INTO omr_exam_settings(exam_id,${SET_COLS.join(",")}) VALUES(?,${SET_COLS.map(() => "?").join(",")}) ON CONFLICT(exam_id) DO UPDATE SET ${SET_COLS.map((k) => k + "=excluded." + k).join(",")}`).bind(id, ...SET_COLS.map((k) => x[k] ?? null)).run();
+}
+const SET_COLS = ["show_on_home", "home_title", "verify_official", "official_url", "verify_api_url", "verify_api_method", "verify_success_field", "verify_success_value", "verify_name_field"];
+
 export async function adminRoutes(c) {
   const { m, path, DB, ok, bad, env, h } = c;
   const a = await h.getAdmin(c.request, env);
   if (!a) return bad("Unauthorized", 401);
   const q = c.url.searchParams, P = "/api/admin/omr";
+  const writeSettings = (id, x) => writeSettingsImpl(DB, id, x);
   let r;
   const hasSubs = async (where, ...args) => !!(await DB.prepare(`SELECT 1 x FROM omr_submissions WHERE ${where} LIMIT 1`).bind(...args).first());
   const r2 = (label) => (env.FILES ? null : bad(`${label}: file storage (Cloudflare R2) is not configured. Create an R2 bucket and bind it as FILES - see DEPLOY.md.`, 503));
@@ -85,8 +111,10 @@ export async function adminRoutes(c) {
   if (path === P + "/exams" && m === "POST") {
     const b = await c.body(); if (!b) return bad("Invalid request");
     const o = buildExam(b, null); if (o.error) return bad(o.error);
+    const ps = parseSettings(b, null); if (ps.error) return bad(ps.error);
     const e = o.e;
     const res = await DB.prepare(`INSERT INTO omr_exams(${EXAM_COLS.join(",")},created_by) VALUES(${EXAM_COLS.map(() => "?").join(",")},?)`).bind(...EXAM_COLS.map((k) => e[k] ?? null), a.id).run();
+    await writeSettings(res.meta.last_row_id, ps.x);
     await c.audit(a.id, "exam.create", "exam", res.meta.last_row_id, { name: e.name });
     return ok({ id: res.meta.last_row_id }, 201);
   }
@@ -99,16 +127,20 @@ export async function adminRoutes(c) {
       const subjects = (await DB.prepare("SELECT * FROM omr_subjects WHERE exam_id=? ORDER BY sort_order,id").bind(id).all()).results;
       const topics = (await DB.prepare("SELECT t.* FROM omr_topics t JOIN omr_subjects s ON s.id=t.subject_id WHERE s.exam_id=? ORDER BY t.id").bind(id).all()).results;
       const cnt = await DB.prepare("SELECT COUNT(*) n FROM omr_submissions WHERE exam_id=?").bind(id).first();
-      return ok({ exam: withExpr(cur), shifts: shifts.map((s) => ({ ...s, series: series.filter((x) => x.shift_id === s.id) })), subjects: subjects.map((s) => ({ ...s, topics: topics.filter((t) => t.subject_id === s.id) })), submissions: cnt.n, files_enabled: !!env.FILES, hash_secret_set: !!(env.OMR_HASH_SECRET && String(env.OMR_HASH_SECRET).length >= 16) });
+      const settings = await DB.prepare("SELECT * FROM omr_exam_settings WHERE exam_id=?").bind(id).first() || {};
+      const ex = withExpr(cur); if (settings.verify_official) ex.verification_mode = "official";
+      return ok({ settings, api_key_set: !!env.OMR_VERIFY_API_KEY, exam: ex, shifts: shifts.map((s) => ({ ...s, series: series.filter((x) => x.shift_id === s.id) })), subjects: subjects.map((s) => ({ ...s, topics: topics.filter((t) => t.subject_id === s.id) })), submissions: cnt.n, files_enabled: !!env.FILES, hash_secret_set: !!(env.OMR_HASH_SECRET && String(env.OMR_HASH_SECRET).length >= 16) });
     }
     if (m === "PUT") {
       const b = await c.body(); if (!b) return bad("Invalid request");
       const o = buildExam(b, cur); if (o.error) return bad(o.error);
+      const ps = parseSettings(b, await DB.prepare("SELECT * FROM omr_exam_settings WHERE exam_id=?").bind(id).first()); if (ps.error) return bad(ps.error);
       const e = o.e, subs = await hasSubs("exam_id=?", id);
       if (subs && (e.total_questions !== cur.total_questions || e.has_option_e !== cur.has_option_e)) return bad("Total questions and the Option-E setting cannot change after students have submitted.", 409);
       const changed = SCORING.some((k) => String(e[k] ?? "") !== String(cur[k] ?? ""));
       await DB.prepare(`UPDATE omr_exams SET ${EXAM_COLS.map((k) => k + "=?").join(",")},updated_at=? WHERE id=?`).bind(...EXAM_COLS.map((k) => e[k] ?? null), now(), id).run();
-      await c.audit(a.id, "exam.update", "exam", id, { scoring_changed: changed });
+      await writeSettings(id, ps.x);
+      await c.audit(a.id, "exam.update", "exam", id, { scoring_changed: changed, verification: b.verification_mode, home: b.settings && b.settings.show_on_home });
       return ok({ needs_rescore: !!(subs && changed) });
     }
     if (m === "DELETE") {
@@ -150,8 +182,18 @@ export async function adminRoutes(c) {
       await c.audit(a.id, "shift.update", "shift", id, { name }); return ok();
     }
     if (m === "DELETE") {
-      if (await hasSubs("shift_id=?", id)) return bad("Students have submitted in this shift. Deactivate it instead.", 409);
-      await DB.prepare("DELETE FROM omr_shifts WHERE id=?").bind(id).run(); await c.audit(a.id, "shift.delete", "shift", id); return ok();
+      const n = (await DB.prepare("SELECT COUNT(*) n FROM omr_submissions WHERE shift_id=?").bind(id).first()).n;
+      if (n && q.get("force") !== "1") return bad(`${n} student submission(s) exist in this shift. Archive it instead, or delete it together with those submissions (students can then submit again).`, 409, { submissions: n });
+      const keys = (await DB.prepare("SELECT paper_pdf_key k1,preview_key k2 FROM omr_series WHERE shift_id=? UNION ALL SELECT paper_pdf_key,preview_key FROM omr_shifts WHERE id=?").bind(id, id).all()).results;
+      await DB.batch([
+        DB.prepare("UPDATE omr_drafts SET series_id=NULL,paper_confirmed_at=NULL,answers_json='{}' WHERE series_id IN (SELECT id FROM omr_series WHERE shift_id=?)").bind(id),
+        DB.prepare("DELETE FROM omr_answers WHERE submission_id IN (SELECT id FROM omr_submissions WHERE shift_id=?)").bind(id),
+        DB.prepare("DELETE FROM omr_subject_stats WHERE submission_id IN (SELECT id FROM omr_submissions WHERE shift_id=?)").bind(id),
+        DB.prepare("DELETE FROM omr_submissions WHERE shift_id=?").bind(id),
+        DB.prepare("DELETE FROM omr_shifts WHERE id=?").bind(id),
+      ]);
+      if (env.FILES) for (const x of keys) for (const k of [x.k1, x.k2]) if (k && !isLink(k)) await env.FILES.delete(k).catch(() => {});
+      await c.audit(a.id, "shift.delete", "shift", id, { submissions_deleted: n }); return ok({ submissions_deleted: n });
     }
   }
 
@@ -172,10 +214,18 @@ export async function adminRoutes(c) {
       await c.audit(a.id, "series.update", "series", id, { code }); return ok();
     }
     if (m === "DELETE") {
-      if (await hasSubs("series_id=?", id)) return bad("Students have submitted this series. Deactivate it instead.", 409);
+      const n = (await DB.prepare("SELECT COUNT(*) n FROM omr_submissions WHERE series_id=?").bind(id).first()).n;
+      if (n && q.get("force") !== "1") return bad(`${n} student submission(s) exist for this series. Archive it instead, or delete it together with those submissions (students can then submit again).`, 409, { submissions: n });
       const s = await DB.prepare("SELECT paper_pdf_key,preview_key FROM omr_series WHERE id=?").bind(id).first();
-      if (env.FILES && s) for (const k of [s.paper_pdf_key, s.preview_key]) if (k) await env.FILES.delete(k).catch(() => {});
-      await DB.prepare("DELETE FROM omr_series WHERE id=?").bind(id).run(); await c.audit(a.id, "series.delete", "series", id); return ok();
+      await DB.batch([
+        DB.prepare("UPDATE omr_drafts SET series_id=NULL,paper_confirmed_at=NULL,answers_json='{}' WHERE series_id=?").bind(id),
+        DB.prepare("DELETE FROM omr_answers WHERE submission_id IN (SELECT id FROM omr_submissions WHERE series_id=?)").bind(id),
+        DB.prepare("DELETE FROM omr_subject_stats WHERE submission_id IN (SELECT id FROM omr_submissions WHERE series_id=?)").bind(id),
+        DB.prepare("DELETE FROM omr_submissions WHERE series_id=?").bind(id),
+        DB.prepare("DELETE FROM omr_series WHERE id=?").bind(id),
+      ]);
+      if (env.FILES && s) for (const k of [s.paper_pdf_key, s.preview_key]) if (k && !isLink(k)) await env.FILES.delete(k).catch(() => {});
+      await c.audit(a.id, "series.delete", "series", id, { submissions_deleted: n }); return ok({ submissions_deleted: n });
     }
   }
 
@@ -318,7 +368,7 @@ export async function adminRoutes(c) {
     if (["pending", "approved", "rejected"].includes(q.get("status"))) { w.push("v.status=?"); args.push(q.get("status")); }
     if (q.get("q")) { w.push("(v.name LIKE ? OR v.app_last4=?)"); args.push("%" + q.get("q").slice(0, 40) + "%", q.get("q").slice(0, 4)); }
     const tot = (await DB.prepare(`SELECT COUNT(*) n FROM omr_verifications v WHERE ${w.join(" AND ")}`).bind(...args).first()).n;
-    const rows = (await DB.prepare(`SELECT v.id,v.exam_id,v.name,v.app_last4,(v.roll_hash IS NOT NULL) has_roll,(v.proof_key IS NOT NULL) has_proof,(CASE WHEN v.proof_key LIKE 'https://%' THEN v.proof_key END) proof_url,v.status,v.review_note,v.created_at,v.reviewed_at,u.email FROM omr_verifications v JOIN users u ON u.id=v.user_id WHERE ${w.join(" AND ")} ORDER BY (v.status='pending') DESC,v.id DESC LIMIT ? OFFSET ?`).bind(...args, size, (page - 1) * size).all()).results;
+    const rows = (await DB.prepare(`SELECT v.id,v.exam_id,v.name,v.app_last4,(v.roll_hash IS NOT NULL) has_roll,v.method,(v.proof_key IS NOT NULL) has_proof,(CASE WHEN v.proof_key LIKE 'https://%' THEN v.proof_key END) proof_url,v.status,v.review_note,v.created_at,v.reviewed_at,u.email FROM omr_verifications v JOIN users u ON u.id=v.user_id WHERE ${w.join(" AND ")} ORDER BY (v.status='pending') DESC,v.id DESC LIMIT ? OFFSET ?`).bind(...args, size, (page - 1) * size).all()).results;
     return ok({ total: tot, page, pages: Math.max(1, Math.ceil(tot / size)), verifications: rows });
   }
   r = path.match(/^\/api\/admin\/omr\/verifications\/(\d+)\/proof$/);
@@ -337,6 +387,7 @@ export async function adminRoutes(c) {
     if (r[2] === "approve") {
       if (v.status === "approved") return bad("Already approved", 409);
       if (v.status !== "pending") return bad("Only pending requests can be approved", 409);
+      if (v.method === "official_proof" && !v.proof_key) return bad("This exam requires the official admit-card proof. The student has not attached it yet.", 422);
       // Admin re-types the details seen on the admit card; the server compares keyed hashes (raw values are never stored).
       const app = String(b.application_no || "").trim().toUpperCase().replace(/\s+/g, ""), dob = String(b.dob || "");
       const ah = await c.hash("app", v.exam_id, app), dh = await c.hash("dob", v.exam_id, app + ":" + dob);
@@ -375,6 +426,17 @@ export async function adminRoutes(c) {
     const s = await DB.prepare("SELECT s.*,v.name,v.app_last4 FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id WHERE s.id=?").bind(r[1]).first(); if (!s) return bad("Not found", 404);
     const ans = (await DB.prepare("SELECT a.qno,a.selected,q.correct,a.result,a.marks FROM omr_answers a JOIN omr_questions q ON q.series_id=? AND q.qno=a.qno WHERE a.submission_id=? ORDER BY q.seq").bind(s.series_id, s.id).all()).results;
     delete s.app_hash; delete s.roll_hash; return ok({ submission: s, answers: ans });
+  }
+  // Delete a student's submission so they can submit again (purge = also remove their verification => they must verify again).
+  r = path.match(/^\/api\/admin\/omr\/submissions\/([A-Z0-9-]+)\/delete$/);
+  if (r && m === "POST") {
+    const b = await c.body() || {}, reason = str(b.reason, 300); if (!reason) return bad("A reason is required");
+    const s = await DB.prepare("SELECT s.*,v.app_last4,v.name FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id WHERE s.id=?").bind(r[1]).first(); if (!s) return bad("Not found", 404);
+    const st = [DB.prepare("DELETE FROM omr_answers WHERE submission_id=?").bind(s.id), DB.prepare("DELETE FROM omr_subject_stats WHERE submission_id=?").bind(s.id), DB.prepare("DELETE FROM omr_submissions WHERE id=?").bind(s.id), DB.prepare("DELETE FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(s.exam_id, s.user_id)];
+    if (b.purge === true) st.push(DB.prepare("DELETE FROM omr_verifications WHERE id=?").bind(s.verification_id));
+    await DB.batch(st);
+    await c.audit(a.id, "submission.delete", "submission", s.id, { reason, purge: b.purge === true, student: s.name, last4: s.app_last4, shift: s.shift_id, series: s.series_id, raw: s.raw_score });
+    return ok({ deleted: true, purged: b.purge === true });
   }
   r = path.match(/^\/api\/admin\/omr\/submissions\/([A-Z0-9-]+)\/(invalidate|restore)$/);
   if (r && m === "POST") {

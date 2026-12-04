@@ -16,6 +16,23 @@ function publicExam(e) {
   };
 }
 
+// Optional authorized official verification API (configured per exam by the admin). The RSSB site itself (CAPTCHA) is never scraped.
+async function officialCheck(env, st, p) {
+  const headers = { Accept: "application/json" };
+  if (env.OMR_VERIFY_API_KEY) headers.Authorization = "Bearer " + env.OMR_VERIFY_API_KEY;
+  const url = new URL(st.verify_api_url), init = { method: st.verify_api_method === "GET" ? "GET" : "POST", headers, signal: AbortSignal.timeout(8000) };
+  if (init.method === "GET") { for (const k in p) if (p[k]) url.searchParams.set(k, p[k]); } else { headers["Content-Type"] = "application/json"; init.body = JSON.stringify(p); }
+  let res; try { res = await fetch(url, init); } catch { return { error: "The official verification service is not reachable right now. Please try again later.", status: 502 }; }
+  if (res.status >= 500) return { error: "The official verification service is not reachable right now. Please try again later.", status: 502 };
+  let j = null; try { j = await res.json(); } catch {}
+  const get = (o, path) => (path ? path.split(".").reduce((x, k) => (x == null ? undefined : x[k]), o) : undefined);
+  let ok = res.ok;
+  if (st.verify_success_field) ok = res.ok && String(get(j, st.verify_success_field)).toLowerCase() === String(st.verify_success_value || "true").toLowerCase();
+  if (!ok) return { error: "Official verification failed: the official source did not confirm these details (admit card not available). Check your application number and date of birth.", status: 422 };
+  const nm = st.verify_name_field ? get(j, st.verify_name_field) : null;
+  return { name: typeof nm === "string" && nm.trim() ? nm.trim().slice(0, 80) : null };
+}
+
 export async function studentRoutes(c) {
   const { m, path, DB, ok, bad, env } = c;
   const u = await c.getUser();
@@ -41,7 +58,8 @@ export async function studentRoutes(c) {
     const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
     const shifts = (await DB.prepare("SELECT id,name,shift_date FROM omr_shifts WHERE exam_id=? AND is_active=1 ORDER BY sort_order,id").bind(e.id).all()).results;
     const v = await myVer(e.id), s = await mySub(e.id), d = await DB.prepare("SELECT series_id,paper_confirmed_at FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id).first();
-    return ok({ exam: publicExam(e), shifts, verification: v ? { id: v.id, status: v.status, note: v.review_note, has_proof: !!v.proof_key, name: v.name, app_last4: v.app_last4 } : null, files_enabled: !!env.FILES, submission_id: s ? s.id : null, draft: d ? { series_id: d.series_id, confirmed: !!d.paper_confirmed_at } : null });
+    const st = await DB.prepare("SELECT * FROM omr_exam_settings WHERE exam_id=?").bind(e.id).first(), vmode = st && st.verify_official ? "official" : e.verification_mode;
+    return ok({ verify: { mode: vmode, official_url: vmode === "official" ? st.official_url : null, api: vmode === "official" && !!st.verify_api_url, proof_required: vmode === "official" && !st.verify_api_url }, exam: publicExam(e), shifts, verification: v ? { id: v.id, status: v.status, note: v.review_note, has_proof: !!v.proof_key, name: v.name, app_last4: v.app_last4 } : null, files_enabled: !!env.FILES, submission_id: s ? s.id : null, draft: d ? { series_id: d.series_id, confirmed: !!d.paper_confirmed_at } : null });
   }
 
   // ---- identity verification (self-declared, reviewed by admin; no official API / CAPTCHA is touched) ----
@@ -60,9 +78,22 @@ export async function studentRoutes(c) {
     if (prev && prev.status !== "rejected") return bad("You already have a verification request for this exam", 409, { status: prev.status });
     if (await mySub(e.id)) return bad("You have already submitted for this exam", 409);
     const ah = await c.hash("app", e.id, app), dh = await c.hash("dob", e.id, app + ":" + b.dob), rh = roll ? await c.hash("roll", e.id, roll) : null;
-    const status = e.verification_mode === "auto" ? "approved" : "pending";
+    const st = await DB.prepare("SELECT * FROM omr_exam_settings WHERE exam_id=?").bind(e.id).first(), mode = st && st.verify_official ? "official" : e.verification_mode;
+    let status = "pending", method = "manual", offName = null, proof = null, note = null;
+    if (mode === "auto") { status = "approved"; method = "auto"; note = "Auto-approved (self-declared, unverified)"; }
+    else if (mode === "official") {
+      if (st.verify_api_url) {
+        const rr = await officialCheck(env, st, { application_no: app, dob: String(b.dob), roll_no: roll || undefined });
+        if (rr.error) return bad(rr.error, rr.status);
+        status = "approved"; method = "official_api"; offName = rr.name; note = "Verified with the official source";
+      } else {
+        method = "official_proof";
+        if (b.proof_url) { const pl = normalizeLink(b.proof_url, "pdf"); if (pl.error) return bad("Admit card link: " + pl.error); proof = pl.value; }
+        else if (!env.FILES) return bad("Paste the link of your downloaded official admit card (Google Drive: Share > Anyone with the link).");
+      }
+    }
     try {
-      const ins = await DB.prepare("INSERT INTO omr_verifications(exam_id,user_id,app_hash,app_last4,dob_hash,roll_hash,name,status,review_note,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(e.id, u.id, ah, app.slice(-4), dh, rh, name, status, status === "approved" ? "Auto-approved (self-declared, unverified)" : null, status === "approved" ? now() : null).run();
+      const ins = await DB.prepare("INSERT INTO omr_verifications(exam_id,user_id,app_hash,app_last4,dob_hash,roll_hash,name,proof_key,method,status,review_note,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(e.id, u.id, ah, app.slice(-4), dh, rh, offName || name, proof, method, status, note, status === "approved" ? now() : null).run();
       return ok({ verification: { id: ins.meta.last_row_id, status } }, 201);
     } catch (err) {
       if (String(err.message || err).includes("UNIQUE")) {

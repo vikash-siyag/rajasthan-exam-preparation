@@ -92,6 +92,10 @@ export async function handleOmr(request, env, h) {
     getExam: (id) => DB.prepare("SELECT * FROM omr_exams WHERE id=?").bind(id).first(),
   };
   try {
+    if (isStu && m === "GET" && path === "/api/omr/public") { // no login: which OMR exams the admin chose to show on the home page
+      const rows = (await DB.prepare("SELECT e.id,e.name,s.home_title FROM omr_exams e JOIN omr_exam_settings s ON s.exam_id=e.id WHERE s.show_on_home=1 AND e.status IN ('open','closed') ORDER BY e.id DESC LIMIT 3").all()).results;
+      return new Response(JSON.stringify({ ok: true, visible: rows.length > 0, exams: rows.map((x) => ({ id: x.id, name: x.name, title: x.home_title })) }), { headers: hdr({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60" }) });
+    }
     const res = await (isAdmin ? adminRoutes(ctx) : studentRoutes(ctx));
     return res || bad("API route not found", 404);
   } catch (e) {

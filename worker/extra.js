@@ -131,8 +131,8 @@ export async function handle(request, env, core, h) {
       if (await throttled(key)) return bad("Too many attempts. Try again in 15 minutes.", 429);
       const u = await env.DB.prepare("SELECT id,name,email,password_hash FROM users WHERE email=? AND role='student' AND is_active=1").bind(email).first();
       if (!u || !(await verifyPassword(String(b.password || ""), u.password_hash))) { await fail(key); return bad("Invalid email or password", 401); }
-      const token = randomHex(32);
-      await env.DB.prepare("INSERT INTO admin_sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(randomHex(16), u.id, await sha256(token), new Date(Date.now() + 7 * 864e5).toISOString()).run();
+      const token = randomHex(32), days = b.remember === true ? 90 : b.remember === false ? 1 : 7; // "Remember me": 90 days, not ticked: 1 day, old clients: 7 days
+      await env.DB.prepare("INSERT INTO admin_sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(randomHex(16), u.id, await sha256(token), new Date(Date.now() + days * 864e5).toISOString()).run();
       return ok({ token, student: { id: u.id, name: u.name, email: u.email } });
     }
     if (m === "POST" && path === "/api/student/logout") { await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha256(bearer())).run(); return ok(); }
