@@ -35,13 +35,13 @@ const stepper=i=>el("div",{class:"stp"},steps.map((s,k)=>el("span",{class:k<i?"d
 const n2=x=>x===null||x===undefined?"-":Math.round(x*100)/100;
 out.onclick=async()=>{try{await raw("/api/student/logout",{method:"POST"})}catch{}tok="";localStorage.removeItem(TK);localStorage.removeItem("rep_name");loginView()};
 
-function loginView(msg){out.style.display="none";const e=el("input",{type:"email",placeholder:"Email",autocomplete:"username"}),p=el("input",{type:"password",placeholder:"Password",autocomplete:"current-password"}),err=el("p",{class:"err"},msg||"");
- const go=async()=>{err.textContent="";try{const r=await api("/api/student/login",{method:"POST",json:{email:e.value.trim(),password:p.value}});tok=r.token;localStorage.setItem(TK,tok);if(r.student&&r.student.name)localStorage.setItem("rep_name",r.student.name);home()}catch(x){fail(x,err)}};
+function loginView(msg){out.style.display="none";const e=el("input",{type:"email",placeholder:"Email",autocomplete:"username"}),p=el("input",{type:"password",placeholder:"Password",autocomplete:"current-password"}),rm=el("input",{type:"checkbox",id:"rm",style:"width:auto"}),err=el("p",{class:"err"},msg||"");rm.checked=true;
+ const go=async()=>{err.textContent="";try{const r=await api("/api/student/login",{method:"POST",json:{email:e.value.trim(),password:p.value,remember:rm.checked}});tok=r.token;localStorage.setItem(TK,tok);if(r.student&&r.student.name)localStorage.setItem("rep_name",r.student.name);home()}catch(x){fail(x,err)}};
  p.addEventListener("keydown",k=>{if(k.key==="Enter")go()});
- show(el("div",{class:"card"},el("h2",{style:"margin-top:0"},"Login to continue"),el("p",{class:"muted"},"OMR matching के लिए Student account ज़रूरी है (Guest नहीं)."),e,p,err,el("button",{class:"btn big",on:{click:go}},"Login"),el("p",{},"New here? ",el("a",{href:"/"},"Create a student account on the main site"),", then return to this page.")))}
+ show(el("div",{class:"card"},el("h2",{style:"margin-top:0"},"Login to continue"),el("p",{class:"muted"},"OMR matching के लिए Student account ज़रूरी है (Guest नहीं)."),e,p,el("label",{style:"display:flex;gap:8px;align-items:center;margin:8px 0"},rm,"Remember me (मुझे याद रखें)"),err,el("button",{class:"btn big",on:{click:go}},"Login"),el("p",{class:"muted"},"Main website पर login हैं तो यहाँ दोबारा login नहीं करना पड़ेगा।"),el("p",{},"New here? ",el("a",{href:"/"},"Create a student account on the main site"),", then return to this page.")))}
 
 async function home(){out.style.display="";show(el("p",{class:"muted"},"Loading…"));
- try{const d=await api("/api/omr/exams");show(el("h2",{class:"sec",style:"margin-top:0"},"Choose Examination"),
+ try{const d=await api("/api/omr/exams");show(localStorage.getItem("rep_name")?el("p",{class:"muted",style:"margin:0 0 6px"},"Logged in as "+localStorage.getItem("rep_name")):null,el("h2",{class:"sec",style:"margin-top:0"},"Choose Examination"),
   el("p",{class:"muted"},"Predicted results are unofficial. Each student gets only ONE final submission per exam."),
   d.exams.length?d.exams.map(e=>el("button",{class:"sr",on:{click:()=>exam(e.id)}},el("div",{class:"sym"},e.submission_id?"✅":"📝"),el("div",{},el("b",{},e.name),el("div",{class:"muted",style:"font-style:normal"},[e.exam_date||"",e.status==="closed"?"· Submissions closed":"",e.submission_id?"· Submitted":e.verification?"· Verification: "+e.verification.status:""].join(" ")))))
   :el("div",{class:"card"},"No examination is open right now. Please check back later."))}catch(x){if(!x.auth)show(el("p",{class:"err"},x.message))}}
@@ -51,19 +51,19 @@ async function exam(id){show(el("p",{class:"muted"},"Loading…"));
   if(d.submission_id)return result(id);
   if(e.status!=="open")return show(back(),el("div",{class:"card"},"Submissions are closed for this exam."));
   const vr=d.verification;
-  if(!vr||vr.status==="rejected")return verifyView(e,vr);
+  if(!vr||vr.status==="rejected")return verifyView(e,vr,d);
   if(vr.status==="pending")return pendingView(e,vr,d.files_enabled);
   if(d.draft&&d.draft.confirmed)return sheet(id);
   shifts(e,d.shifts)}catch(x){if(!x.auth)show(back(),el("p",{class:"err"},x.message))}}
 const back=()=>el("button",{class:"lnk",on:{click:home}},"← All examinations");
 const examHead=e=>el("div",{class:"card"},el("b",{style:"font-size:17px"},e.name),el("div",{class:"meta"},el("span",{},e.total_questions+" questions"),el("span",{},e.max_marks+" marks"),el("span",{},e.duration_minutes+" min"),el("span",{},"Correct +"+e.marking.correct),el("span",{},"Wrong −"+e.marking.negative),e.marking.has_option_e?el("span",{},"Option E: "+e.marking.e_marks):null),e.instructions?el("p",{style:"white-space:pre-wrap;font-size:14px"},e.instructions):null);
 
-function verifyView(e,old){const f={};const inp=(k,ph,t="text",ac)=>(f[k]=el("input",{type:t,placeholder:ph,autocomplete:ac||"off","aria-label":ph}));
- const err=el("p",{class:"err"});inp("application_no","RSSB Application Number *");inp("dob","Date of birth *","date");inp("name","Name (as on admit card) *","text","name");inp("roll_no","Roll number (if available)");
+function verifyView(e,old,d){const vi=(d&&d.verify)||{},off=vi.mode==="official",f={};const inp=(k,ph,t="text",ac)=>(f[k]=el("input",{type:t,placeholder:ph,autocomplete:ac||"off","aria-label":ph}));
+ const err=el("p",{class:"err"});inp("application_no","RSSB Application Number *");inp("dob","Date of birth *","date");inp("name","Name (as on admit card) *","text","name");inp("roll_no","Roll number (if available)");if(off&&vi.proof_required)inp("proof_url",d.files_enabled?"Admit-card link (optional if you upload next)":"Downloaded admit-card link (Google Drive / https) *");
  const go=async b=>{err.textContent="";b.disabled=true;try{await api("/api/omr/exams/"+e.id+"/verify",{method:"POST",json:Object.fromEntries(Object.keys(f).map(k=>[k,f[k].value]))});exam(e.id)}catch(x){fail(x,err)}b.disabled=false};
  const btn=el("button",{class:"btn big",on:{click:()=>go(btn)}},"Submit for verification");
  show(back(),stepper(0),examHead(e),el("div",{class:"card"},el("h2",{style:"margin-top:0"},"Verify your identity"),old&&old.note?el("div",{class:"warn"},"Previous request rejected: "+old.note):null,
-  el("p",{class:"muted"},"This is a self-declaration reviewed by the admin. Your application number and date of birth are stored only as a secure hash (never in plain text). We do not access the RSSB website."),
+  off?el("div",{class:"warn"},el("b",{},"Official admit-card verification. "),vi.api?"Your details are checked automatically with the official source.":"Download your admit card from the official website, then attach its link here (or upload it on the next screen). The admin confirms it.",vi.official_url?el("div",{style:"margin-top:6px"},el("a",{href:vi.official_url,target:"_blank",rel:"noopener"},"Open official admit-card page ↗")):null):null,el("p",{class:"muted"},"This is a self-declaration reviewed by the admin. Your application number and date of birth are stored only as a secure hash (never in plain text). We do not access the RSSB website."),
   f.application_no,el("label",{},"Date of birth"),f.dob,f.name,f.roll_no,err,btn))}
 
 function pendingView(e,vr,files){const msg=el("p",{}),fi=el("input",{type:"file",accept:"image/jpeg,image/png,application/pdf"}),li=el("input",{placeholder:"Google Drive / file link (https://…)"});
