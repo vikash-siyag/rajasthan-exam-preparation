@@ -18,8 +18,9 @@ const ADM = user("adm", "admin", "Admin"), S1 = user("s1", "student", "Ravi Kuma
 db.raw.prepare("INSERT INTO users(id,name,email,password_hash,role,is_guest) VALUES('g1','Guest','g@t.in','x','student',1)").run();
 const GUEST = "tok-g1-" + "z".repeat(20); db.raw.prepare("INSERT INTO admin_sessions(id,user_id,token_hash,expires_at) VALUES('sg','g1',?,?)").run(sha(GUEST), "2999-01-01T00:00:00Z");
 
+let TEST_IP = "1.1.1.1";
 async function call(method, path, body, token, raw) {
-  const init = { method, headers: { Origin: SITE, ...(token ? { Authorization: "Bearer " + token } : {}) } };
+  const init = { method, headers: { Origin: SITE, "CF-Connecting-IP": TEST_IP, ...(token ? { Authorization: "Bearer " + token } : {}) } };
   if (raw) init.body = raw; else if (body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
   const res = await worker.fetch(new Request("https://api.test" + path, init), env);
   const ct = res.headers.get("Content-Type") || "";
@@ -37,8 +38,9 @@ let exam, sh1, sh2, se1, se2, subs;
 
 test("admin endpoints reject anonymous, students, editors and guests", async () => {
   for (const t of [undefined, S1, EDT, GUEST]) assert.equal((await call("GET", "/api/admin/omr/exams", undefined, t)).status, 401);
-  assert.equal((await call("GET", "/api/omr/exams")).status, 401);
-  assert.equal((await call("GET", "/api/omr/exams", undefined, GUEST)).status, 403);
+  assert.equal((await call("GET", "/api/omr/exams")).status, 200); // exam list is public now (no login)
+  assert.equal((await call("GET", "/api/omr/exams/1/sheet")).status, 401); // personal routes need a verified session
+  assert.equal((await call("GET", "/api/omr/exams/1/sheet", undefined, GUEST)).status, 403);
   assert.equal((await call("GET", "/api/health")).body.ok, true); // existing routes untouched
   assert.equal((await call("GET", "/api/omr/exams", undefined, S1, undefined)).status, 200);
 });
@@ -47,7 +49,7 @@ test("exam creation validates and stores configurable marking rules", async () =
   assert.equal((await A("POST", "/exams", { name: "" })).status, 400);
   assert.equal((await A("POST", "/exams", { name: "X", negative: "1/0" })).status, 400);
   assert.equal((await A("POST", "/exams", { name: "X", qualify_percent: 120 })).status, 400);
-  const r = await A("POST", "/exams", { name: "RSSB Test 2026", exam_date: "2026-12-01", total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", unattempted_marks: 0, has_option_e: true, e_marks: 0, qualify_percent: 40, duration_minutes: 180, result_visibility: "full" });
+  const r = await A("POST", "/exams", { name: "RSSB Test 2026", exam_date: "2026-12-01", total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", unattempted_marks: 0, has_option_e: true, e_marks: 0, qualify_percent: 40, duration_minutes: 180, result_visibility: "full", max_submissions: 1 });
   assert.equal(r.status, 201); exam = r.body.id;
   const g = (await A("GET", "/exams/" + exam)).body.exam;
   assert.equal(g.negative_expr, "1/3"); assert.equal(g.has_option_e, 1); assert.equal(g.status, "draft");
@@ -59,7 +61,7 @@ test("shifts, series, symbols; duplicates rejected", async () => {
   assert.equal((await A("POST", `/exams/${exam}/shifts`, { name: "Shift 1 - Morning" })).status, 409);
   se1 = (await A("POST", `/shifts/${sh1}/series`, { code: "d347", symbol: "⭐" })).body.id;
   se2 = (await A("POST", `/shifts/${sh2}/series`, { code: "K201", symbol: "▲" })).body.id;
-  assert.equal((await A("POST", `/shifts/${sh1}/series`, { code: "D347" })).status, 409);
+  assert.equal((await A("POST", `/shifts/${sh1}/series`, { code: "D347", symbol: "⭐" })).status, 409);
   assert.equal((await A("POST", `/shifts/${sh1}/series`, { code: "bad code!" })).status, 400);
 });
 
@@ -315,10 +317,11 @@ test("closed exam blocks new submissions; existing result remains visible", asyn
   assert.equal((await S(S1, "GET", `/exams/${exam}/result`)).body.visible, true);
 });
 
-test("rate limiting on verification attempts", async () => {
+test("rate limiting on public verification (per application number)", async () => {
+  TEST_IP = "8.8.8.8";
   const e2 = (await A("POST", "/exams", { name: "RL", total_questions: 1, max_marks: 1 })).body.id;
   db.raw.prepare("UPDATE omr_exams SET status='open' WHERE id=?").run(e2);
-  let last; for (let i = 0; i < 8; i++) last = await S(S3, "POST", `/exams/${e2}/verify`, { application_no: "bad", dob: "x", name: "a" });
+  let last; for (let i = 0; i < 14; i++) last = await call("POST", `/api/omr/exams/${e2}/verify`, { application_no: "RATE-LIMIT-1", dob: "1999-03-04", name: "Rate Test" });
   assert.equal(last.status, 429);
 });
 
@@ -347,4 +350,262 @@ test("R2 not enabled: Google Drive / https links work for preview, paper and adm
     assert.equal((await call("GET", `/api/admin/omr/verifications/${v}/proof`, undefined, S4)).status, 401);
     assert.equal((await S(S4, "GET", `/exams/${exam}`)).body.files_enabled, false);
   } finally { env.FILES = saved; }
+});
+
+// ======================= phase 2: delete/reset, archive, home option, verification methods, remember-me =======================
+const S5 = user("s5", "student", "Anil Sharma"), S6 = user("s6", "student", "Babita Jat"), S7 = user("s7", "student", "Chetan Meena");
+let ex2, sa, sb, sea, seb;
+const vbody = (n, o = {}) => ({ application_no: "APP-" + n, dob: "1999-03-04", name: "Student " + n, ...o });
+const answersOf = (k) => Object.fromEntries(k.map((x, i) => [i + 1, x]));
+async function submitAs(tok, examId, shiftId, seriesId, ans, key) {
+  await S(tok, "POST", `/exams/${examId}/confirm-paper`, { confirmed: true, shift_id: shiftId, series_id: seriesId });
+  return S(tok, "POST", `/exams/${examId}/submit`, { series_id: seriesId, answers: ans, confirmed: true, idempotency_key: key });
+}
+
+test("phase2 setup: exam with auto verification, 2 shifts, home-page option", async () => {
+  ex2 = (await A("POST", "/exams", { name: "Phase2 Exam", total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", has_option_e: true, verification_mode: "auto", max_submissions: 1, settings: { show_on_home: true, home_title: "RSSB OMR मिलान" } })).body.id;
+  sa = (await A("POST", `/exams/${ex2}/shifts`, { name: "A" })).body.id; sb = (await A("POST", `/exams/${ex2}/shifts`, { name: "B" })).body.id;
+  sea = (await A("POST", `/shifts/${sa}/series`, { code: "A1", symbol: "●" })).body.id; seb = (await A("POST", `/shifts/${sb}/series`, { code: "B1", symbol: "▲" })).body.id;
+  assert.equal((await A("POST", `/series/${sea}/import`, { format: "csv", data: csv("A1", KEY1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), commit: true })).status, 200);
+  assert.equal((await A("POST", `/series/${seb}/import`, { format: "csv", data: csv("B1", KEY2, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), commit: true })).status, 200);
+  assert.equal((await A("PUT", `/exams/${ex2}/status`, { status: "open" })).status, 200);
+  const g = (await A("GET", `/exams/${ex2}`)).body; assert.equal(g.exam.verification_mode, "auto"); assert.equal(g.settings.show_on_home, 1);
+});
+
+test("home-page option: public endpoint shows only exams the admin enabled", async () => {
+  const pub = async () => (await call("GET", "/api/omr/public")).body;
+  let p = await pub(); assert.equal(p.visible, true); assert.deepEqual(p.exams.map((x) => [x.id, x.title]), [[ex2, "RSSB OMR मिलान"]]); // exam 1 has no setting
+  assert.ok(!JSON.stringify(p).includes("hash"));
+  await A("PUT", `/exams/${ex2}`, { settings: { show_on_home: false } });
+  p = await pub(); assert.equal(p.visible, false);
+  await A("PUT", `/exams/${ex2}`, { settings: { show_on_home: true } });
+  assert.equal((await pub()).visible, true);
+  await A("PUT", `/exams/${ex2}/status`, { status: "draft" }); // draft exams are never shown
+  assert.equal((await pub()).visible, false);
+  await A("PUT", `/exams/${ex2}/status`, { status: "open" });
+});
+
+test("admin can delete a submission: student can submit again (reset) or must re-verify (purge)", async () => {
+  assert.equal((await S(S5, "POST", `/exams/${ex2}/verify`, vbody(5))).body.verification.status, "approved");
+  const s1 = await submitAs(S5, ex2, sa, sea, answersOf(KEY1), "first-" + "a".repeat(20)); assert.equal(s1.status, 201);
+  assert.equal((await submitAs(S5, ex2, sa, sea, {}, "second-" + "b".repeat(20))).status, 409); // normally locked
+  assert.equal((await A("POST", `/submissions/${s1.body.submission.id}/delete`, {})).status, 400); // reason required
+  assert.equal((await A("POST", `/submissions/${s1.body.submission.id}/delete`, { reason: "wrong series by mistake" })).status, 200);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_answers WHERE submission_id=?").get(s1.body.submission.id).c, 0);
+  assert.equal((await S(S5, "GET", `/exams/${ex2}/result`)).status, 404);
+  const s2 = await submitAs(S5, ex2, sb, seb, answersOf(KEY2), "third-" + "c".repeat(20)); assert.equal(s2.status, 201); // resubmits (even other shift)
+  assert.equal((await S(S5, "GET", `/exams/${ex2}/result`)).body.summary.correct, 10);
+  assert.ok(db.raw.prepare("SELECT 1 FROM omr_audit_logs WHERE action='submission.delete'").get());
+  // purge: verification removed too
+  assert.equal((await A("POST", `/submissions/${s2.body.submission.id}/delete`, { reason: "retest", purge: true })).body.purged, true);
+  assert.equal((await S(S5, "GET", `/exams/${ex2}`)).body.verification, null);
+  assert.equal((await submitAs(S5, ex2, sa, sea, {}, "fourth-" + "d".repeat(20))).status, 403);
+  assert.equal((await S(S5, "POST", `/exams/${ex2}/verify`, vbody(5))).status, 201); // same application number can register again
+});
+
+test("shift/series: archive and delete even after students submitted", async () => {
+  assert.equal((await S(S6, "POST", `/exams/${ex2}/verify`, vbody(6))).status, 201);
+  const sub = await submitAs(S6, ex2, sb, seb, answersOf(KEY2), "six-" + "e".repeat(20)); assert.equal(sub.status, 201);
+  const del = await A("DELETE", `/shifts/${sb}`); assert.equal(del.status, 409); assert.equal(del.body.submissions, 1);
+  // archive: hidden from new students, existing result stays
+  assert.equal((await A("PUT", `/shifts/${sb}`, { name: "B", is_active: false })).status, 200);
+  assert.deepEqual((await S(S5, "GET", `/exams/${ex2}`)).body.shifts.map((x) => x.name), ["A"]);
+  assert.equal((await S(S6, "GET", `/exams/${ex2}/result`)).body.summary.correct, 10);
+  assert.equal((await S(S5, "POST", `/exams/${ex2}/confirm-paper`, { confirmed: true, shift_id: sb, series_id: seb })).status, 400);
+  await A("PUT", `/shifts/${sb}`, { name: "B", is_active: true });
+  // force delete removes the shift + its submissions
+  const f = await call("DELETE", `/api/admin/omr/shifts/${sb}?force=1`, undefined, ADM); assert.equal(f.body.submissions_deleted, 1);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_submissions WHERE shift_id=?").get(sb).c, 0);
+  assert.equal((await S(S6, "GET", `/exams/${ex2}/result`)).status, 404);
+  assert.equal((await submitAs(S6, ex2, sa, sea, answersOf(KEY1), "six2-" + "f".repeat(20))).status, 201); // can submit in the remaining shift
+  // series: same rules
+  const sd = await A("DELETE", `/series/${sea}`); assert.equal(sd.status, 409);
+  assert.equal((await call("DELETE", `/api/admin/omr/series/${sea}?force=1`, undefined, ADM)).body.submissions_deleted, 1);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_submissions WHERE exam_id=?").get(ex2).c, 0);
+});
+
+test("verification method: official API (authorized endpoint, server-side call)", async () => {
+  const bad = (u) => A("POST", "/exams", { name: "X", total_questions: 1, max_marks: 1, verification_mode: "official", settings: { verify_api_url: u } });
+  assert.equal((await bad("http://api.example/v")).status, 400); assert.equal((await bad("https://localhost/v")).status, 400); assert.equal((await bad("https://192.168.1.5/v")).status, 400);
+  assert.equal((await A("POST", "/exams", { name: "X", total_questions: 1, max_marks: 1, verification_mode: "official" })).status, 400); // needs a source
+  const id = (await A("POST", "/exams", { name: "Official API exam", total_questions: 1, max_marks: 1, verification_mode: "official", settings: { official_url: "https://example.org/admit-card", verify_api_url: "https://verify.example/check", verify_success_field: "data.valid", verify_name_field: "data.name" } })).body.id;
+  db.raw.prepare("UPDATE omr_exams SET status='open' WHERE id=?").run(id);
+  env.OMR_VERIFY_API_KEY = "k123"; const calls = [], realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); calls.push({ url: String(url), init, b }); if (b.application_no === "DOWN1234") throw new Error("net"); return new Response(JSON.stringify({ data: { valid: b.application_no === "VALID1234", name: "RAM LAL" } }), { status: 200 }); };
+  try {
+    assert.equal((await S(S7, "GET", `/exams/${id}`)).body.verify.api, true);
+    assert.equal((await S(S7, "POST", `/exams/${id}/verify`, vbody(0, { application_no: "BAD12345" }))).status, 422);
+    assert.equal((await S(S7, "POST", `/exams/${id}/verify`, vbody(0, { application_no: "DOWN1234" }))).status, 502);
+    assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_verifications WHERE exam_id=?").get(id).c, 0);
+    const ok = await S(S7, "POST", `/exams/${id}/verify`, vbody(0, { application_no: "valid1234" })); assert.equal(ok.status, 201); assert.equal(ok.body.verification.status, "approved");
+    const row = db.raw.prepare("SELECT * FROM omr_verifications WHERE exam_id=?").get(id);
+    assert.equal(row.method, "official_api"); assert.equal(row.name, "RAM LAL"); assert.ok(!JSON.stringify(row).includes("VALID1234"));
+    const last = calls[calls.length - 1]; assert.equal(last.url, "https://verify.example/check"); assert.equal(last.init.headers.Authorization, "Bearer k123"); assert.equal(last.b.application_no, "VALID1234");
+  } finally { globalThis.fetch = realFetch; delete env.OMR_VERIFY_API_KEY; }
+});
+
+test("verification method: official admit-card proof (no API) requires proof before approval", async () => {
+  const id = (await A("POST", "/exams", { name: "Official proof exam", total_questions: 1, max_marks: 1, verification_mode: "official", settings: { official_url: "https://example.org/admit-card" } })).body.id;
+  db.raw.prepare("UPDATE omr_exams SET status='open' WHERE id=?").run(id);
+  const d = (await S(S6, "GET", `/exams/${id}`)).body; assert.deepEqual([d.verify.mode, d.verify.official_url, d.verify.proof_required], ["official", "https://example.org/admit-card", true]);
+  const saved = env.FILES; env.FILES = undefined;
+  try { assert.equal((await S(S6, "POST", `/exams/${id}/verify`, vbody(6, { application_no: "PROOF-6" }))).status, 400); } finally { env.FILES = saved; } // no R2 and no link => refused
+  assert.equal((await S(S6, "POST", `/exams/${id}/verify`, vbody(6, { application_no: "PROOF-6", proof_url: "http://x.y/z" }))).status, 400);
+  const v = (await S(S6, "POST", `/exams/${id}/verify`, vbody(6, { application_no: "PROOF-6" }))).body.verification.id; // R2 enabled: file can follow
+  const appr = { application_no: "PROOF-6", dob: "1999-03-04" };
+  assert.equal((await A("POST", `/verifications/${v}/approve`, appr)).status, 422); // proof missing
+  assert.equal((await call("POST", `/api/omr/verifications/${v}/proof-link`, { url: "https://drive.google.com/file/d/1AAAAAAAAAAAAAAAA/view" }, S6)).status, 200);
+  assert.equal((await A("POST", `/verifications/${v}/approve`, appr)).status, 200);
+  assert.equal(db.raw.prepare("SELECT method FROM omr_verifications WHERE id=?").get(v).method, "official_proof");
+});
+
+test("remember me: 90 days when ticked, 1 day when not, 7 days for old clients; same token used by OMR", async () => {
+  const reg = await call("POST", "/api/student/register", { name: "Remember Me", email: "rm@t.in", password: "password123" }); assert.ok([200, 201].includes(reg.status), JSON.stringify(reg.body));
+  const days = async (extra) => { const r = await call("POST", "/api/student/login", { email: "rm@t.in", password: "password123", ...extra }); assert.equal(r.status, 200);
+    const row = db.raw.prepare("SELECT expires_at e FROM admin_sessions WHERE token_hash=?").get(sha(r.body.token)); return { d: Math.round((new Date(row.e) - Date.now()) / 864e5), token: r.body.token }; };
+  assert.equal((await days({ remember: true })).d, 90); assert.equal((await days({ remember: false })).d, 1); const old = await days({}); assert.equal(old.d, 7);
+  assert.equal((await call("GET", "/api/omr/exams", undefined, old.token)).status, 200); // the website's login token works on the OMR API
+});
+
+// ======================= phase 3: same code + different symbols, 3 submissions, no-login sessions, portal verification =======================
+async function openExam(name, extra = {}, settings) {
+  const id = (await A("POST", "/exams", { name, total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", has_option_e: true, verification_mode: "auto", ...extra, ...(settings ? { settings } : {}) })).body.id;
+  const sh = (await A("POST", `/exams/${id}/shifts`, { name: "S1" })).body.id, se = (await A("POST", `/shifts/${sh}/series`, { code: "Q1", symbol: "●" })).body.id;
+  assert.equal((await A("POST", `/series/${se}/import`, { format: "csv", data: csv("Q1", KEY1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), commit: true })).status, 200);
+  assert.equal((await A("PUT", `/exams/${id}/status`, { status: "open" })).status, 200);
+  return { id, sh, se };
+}
+const pub = (m, p, b, t) => call(m, "/api/omr" + p, b, t);
+
+test("same series code with different symbols (text, pasted, SVG image) are separate papers", async () => {
+  const e3 = (await A("POST", "/exams", { name: "Symbols", total_questions: 1, max_marks: 2, correct_marks: 2, negative: "0" })).body.id;
+  const sh = (await A("POST", `/exams/${e3}/shifts`, { name: "S" })).body.id;
+  const a1 = await A("POST", `/shifts/${sh}/series`, { code: "601p", symbol: "◁" }); assert.equal(a1.status, 201);
+  const a2 = await A("POST", `/shifts/${sh}/series`, { code: "601P", symbol: "▶" }); assert.equal(a2.status, 201);
+  assert.equal((await A("POST", `/shifts/${sh}/series`, { code: "601P", symbol: "▶" })).status, 409); // same code AND same symbol
+  const svg = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="8"/></svg>').toString("base64");
+  const a3 = await A("POST", `/shifts/${sh}/series`, { code: "601P", symbol_img: svg }); assert.equal(a3.status, 201);
+  assert.equal((await A("POST", `/shifts/${sh}/series`, { code: "601P", symbol_img: svg })).status, 409);
+  const evil = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString("base64");
+  assert.equal((await A("POST", `/shifts/${sh}/series`, { code: "X1", symbol_img: evil })).status, 400);
+  assert.equal((await A("POST", `/shifts/${sh}/series`, { code: "X1", symbol_img: "data:text/html;base64,PGI+" })).status, 400);
+  assert.equal((await A("POST", `/shifts/${sh}/series`, { code: "X1", symbol_img: "data:image/png;base64," + "A".repeat(80000) })).status, 400);
+  const d = (await A("GET", `/exams/${e3}`)).body.shifts[0].series;
+  assert.deepEqual(d.map((x) => x.code), ["601P", "601P", "601P"]); assert.deepEqual(d.map((x) => x.symbol), ["◁", "▶", null]); assert.ok(d[2].symbol_img.startsWith("data:image/svg+xml"));
+  assert.equal(new Set(db.raw.prepare("SELECT code FROM omr_series WHERE shift_id=?").all(sh).map((x) => x.code)).size, 3); // internal keys stay unique
+  // edits
+  assert.equal((await A("PUT", `/series/${a2.body.id}`, { code: "601P", symbol: "▷" })).status, 200);
+  assert.equal((await A("PUT", `/series/${a1.body.id}`, { code: "601P", symbol: "▷" })).status, 409);
+  assert.equal((await A("PUT", `/series/${a3.body.id}`, { code: "601P", symbol: "☆" })).status, 200); // text added next to image
+  // the key file for any of them uses the shared code
+  assert.equal((await A("POST", `/series/${a2.body.id}/import`, { format: "csv", data: "qno,series_code,correct,subject\n1,601P,A,GK", commit: false })).status, 200);
+});
+
+let ex4, se4, T4, T4b;
+test("no login needed: public exam list, application number + DOB gives a session, returning students sign back in", async () => {
+  ({ id: ex4, se: se4 } = await openExam("Public flow", { max_submissions: 3 }));
+  assert.ok((await pub("GET", "/exams")).body.exams.some((x) => x.id === ex4));
+  assert.equal((await pub("GET", `/exams/${ex4}`)).body.signed_in, false);
+  assert.equal((await pub("POST", `/exams/${ex4}/verify`, { application_no: "ab", dob: "2000-01-01", name: "X" })).status, 400);
+  const r = await pub("POST", `/exams/${ex4}/verify`, vbody(9001, { name: "Anon Student" })); assert.equal(r.status, 201); T4 = r.body.token; assert.ok(T4 && T4.length >= 32);
+  const u = db.raw.prepare("SELECT * FROM users WHERE name='Anon Student'").get(); assert.ok(u.id.startsWith("omr_")); assert.equal(u.email, null); assert.equal(u.role, "student");
+  const d = (await pub("GET", `/exams/${ex4}`, undefined, T4)).body; assert.equal(d.signed_in, true); assert.equal(d.verification.status, "approved");
+  // returning: same application number + DOB => new session; wrong DOB refused; no duplicate user/verification
+  const back = await pub("POST", `/exams/${ex4}/verify`, vbody(9001)); assert.equal(back.body.returning, true); T4b = back.body.token; assert.notEqual(T4b, T4);
+  assert.equal((await pub("POST", `/exams/${ex4}/verify`, vbody(9001, { dob: "1999-12-31" }))).status, 403);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_verifications WHERE exam_id=?").get(ex4).c, 1);
+  assert.equal((await pub("GET", `/exams/${ex4}/sheet`, undefined, T4b)).status, 409); // session works; paper not confirmed yet
+});
+
+test("students get N submissions (default 3): edit, re-score, lock after the last, safe retries", async () => {
+  const conf = () => pub("POST", `/exams/${ex4}/confirm-paper`, { confirmed: true, shift_id: db.raw.prepare("SELECT shift_id s FROM omr_series WHERE id=?").get(se4).s, series_id: se4 }, T4);
+  const submit = (ans, key) => pub("POST", `/exams/${ex4}/submit`, { series_id: se4, answers: ans, confirmed: true, idempotency_key: key }, T4);
+  assert.equal((await conf()).status, 200);
+  const s1 = await submit({ 1: "A" }, "try1-" + "a".repeat(20)); assert.equal(s1.status, 201); assert.deepEqual([s1.body.submission.attempts_used, s1.body.submission.max_submissions, s1.body.submission.can_edit], [1, 3, true]);
+  const id = s1.body.submission.id; assert.equal((await pub("GET", `/exams/${ex4}/result`, undefined, T4)).body.summary.raw_score, 2);
+  assert.equal((await pub("GET", `/exams/${ex4}/result`, undefined, T4)).body.attempts.can_edit, true);
+  // edit #2
+  assert.equal((await pub("GET", `/exams/${ex4}/sheet`, undefined, T4)).status, 409); // locked until "Change answers"
+  assert.equal((await pub("POST", `/exams/${ex4}/edit-start`, {}, T4)).body.next_attempt, 2);
+  const sh = (await pub("GET", `/exams/${ex4}/sheet`, undefined, T4)).body; assert.deepEqual(sh.answers, { 1: "A" }); assert.equal(sh.attempt.next, 2);
+  const s2 = await submit({ ...answersOf(KEY1) }, "try2-" + "b".repeat(20)); assert.equal(s2.status, 200); assert.equal(s2.body.submission.id, id); assert.equal(s2.body.submission.attempts_used, 2);
+  assert.equal((await submit({ ...answersOf(KEY1) }, "try2-" + "b".repeat(20))).body.replay, true); // retry/double-click of attempt 2: no extra attempt
+  const row = db.raw.prepare("SELECT * FROM omr_submissions WHERE id=?").get(id); assert.equal(row.attempts_used, 2); assert.equal(row.raw_score, 20); assert.equal(row.correct_count, 10);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_answers WHERE submission_id=? AND selected IS NOT NULL").get(id).c, 10);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_attempts WHERE submission_id=?").get(id).c, 2);
+  // parallel double-click on attempt 3 -> exactly one attempt consumed
+  await pub("POST", `/exams/${ex4}/edit-start`, {}, T4);
+  const k3 = "try3-" + "c".repeat(20), rs = await Promise.all(Array.from({ length: 5 }, () => submit({ 1: "B" }, k3)));
+  assert.ok(rs.every((x) => [200, 201].includes(x.status))); assert.equal(db.raw.prepare("SELECT attempts_used a FROM omr_submissions WHERE id=?").get(id).a, 3);
+  assert.equal((await pub("GET", `/exams/${ex4}/result`, undefined, T4)).body.summary.raw_score, -0.3333); // latest attempt counts
+  // locked now
+  assert.equal((await pub("GET", `/exams/${ex4}/result`, undefined, T4)).body.attempts.can_edit, false);
+  assert.equal((await pub("POST", `/exams/${ex4}/edit-start`, {}, T4)).status, 409);
+  assert.equal((await pub("PUT", `/exams/${ex4}/draft`, { answers: { 1: "A" } }, T4)).status, 409);
+  assert.equal((await submit({ 1: "A" }, "try4-" + "d".repeat(20))).status, 409);
+  assert.equal((await submit({ 1: "B" }, k3)).body.replay, true); // an old retry is still answered safely
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_submissions WHERE exam_id=?").get(ex4).c, 1);
+  // admin delete resets everything incl. attempt history, student starts over
+  assert.equal((await A("POST", `/submissions/${id}/delete`, { reason: "test" })).status, 200);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_attempts WHERE submission_id=?").get(id).c, 0);
+  assert.equal((await conf()).status, 200); assert.equal((await submit({ 1: "A" }, "again-" + "e".repeat(20))).status, 201);
+});
+
+test("max_submissions = 1 keeps the strict one-time rule; admin can change the number", async () => {
+  const { id, se } = await openExam("Strict", { max_submissions: 1 });
+  const tok = (await pub("POST", `/exams/${id}/verify`, vbody(9100))).body.token;
+  const sid = db.raw.prepare("SELECT shift_id s FROM omr_series WHERE id=?").get(se).s;
+  await pub("POST", `/exams/${id}/confirm-paper`, { confirmed: true, shift_id: sid, series_id: se }, tok);
+  assert.equal((await pub("POST", `/exams/${id}/submit`, { series_id: se, answers: {}, confirmed: true, idempotency_key: "one-" + "a".repeat(20) }, tok)).status, 201);
+  assert.equal((await pub("POST", `/exams/${id}/edit-start`, {}, tok)).status, 409);
+  assert.equal((await A("PUT", `/exams/${id}`, { max_submissions: 2 })).status, 200); // admin grants one more
+  assert.equal((await pub("POST", `/exams/${id}/edit-start`, {}, tok)).status, 200);
+  assert.equal((await A("PUT", `/exams/${id}`, { max_submissions: 11 })).status, 400);
+});
+
+test("verification method 4: official portal captcha relay (student solves the captcha; server relays)", async () => {
+  TEST_IP = "9.9.9.9";
+  const cfg = { portal_form_url: "https://portal.example/form", portal_captcha_url: "https://portal.example/captcha?{rand}", portal_submit_url: "https://portal.example/admit", portal_app_field: "txtApp", portal_dob_field: "txtDob", portal_captcha_field: "txtCap", portal_dob_format: "DD/MM/YYYY", portal_success_text: "Admit Card", portal_fail_text: "Invalid", portal_extra_fields: '{"exam":"CET26"}', portal_parse: JSON.stringify({ name: "Name:\\s*<b>([^<]+)</b>", father_name: "Father:\\s*<b>([^<]+)</b>", roll_no: "Roll No:\\s*<b>(\\d+)</b>", gender: "Gender:\\s*<b>([^<]+)</b>", category: "Category:\\s*<b>([^<]+)</b>", exam_title: "Exam:\\s*<b>([^<]+)</b>" }) };
+  const mkExam = (settings) => A("POST", "/exams", { name: "Portal exam", total_questions: 1, max_marks: 2, correct_marks: 2, negative: "0", verification_mode: "portal", settings });
+  assert.equal((await mkExam({ portal_submit_url: "https://portal.example/admit" })).status, 400); // fields missing
+  assert.equal((await mkExam({ ...cfg, portal_submit_url: "http://portal.example/admit" })).status, 400); // http
+  assert.equal((await mkExam({ ...cfg, portal_parse: '{"name":"("}' })).status, 400); // bad regex
+  assert.equal((await mkExam({ ...cfg, portal_extra_fields: "[1]" })).status, 400);
+  const id = (await mkExam(cfg)).body.id; db.raw.prepare("UPDATE omr_exams SET status='open' WHERE id=?").run(id);
+  const seen = []; const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url); if (!u.startsWith("https://portal.example")) return realFetch(url, init);
+    const cookie = (init.headers && init.headers.Cookie) || ""; seen.push({ u, cookie, body: init.body });
+    if (u.endsWith("/form")) return new Response('<form><input type="hidden" name="__VIEWSTATE" value="VS&amp;1"><input value="x" name="__EV" type="hidden"></form>', { headers: [["content-type", "text/html"], ["set-cookie", "sid=abc; Path=/; HttpOnly"]] });
+    if (u.includes("/captcha")) return new Response(Buffer.from("89504e470d0a1a0a00", "hex"), { headers: { "content-type": "image/png" } });
+    const f = new URLSearchParams(init.body);
+    if (cookie.includes("sid=abc") && f.get("__VIEWSTATE") === "VS&1" && f.get("exam") === "CET26" && f.get("txtApp") === "202653208551" && f.get("txtDob") === "19/01/2002" && f.get("txtCap") === "ab12c")
+      return new Response("<html><h1>Admit Card</h1> Name: <b>RAM PRAKASH</b> Father: <b>OM PRAKASH</b> Roll No: <b>1368024</b> Gender: <b>MALE</b> Category: <b>OBC</b> Exam: <b>CET Senior Secondary 2026</b></html>", { headers: { "content-type": "text/html" } });
+    return new Response("<html>Invalid captcha</html>", { headers: { "content-type": "text/html" } });
+  };
+  try {
+    const d = (await pub("GET", `/exams/${id}`)).body; assert.deepEqual([d.verify.mode, d.verify.captcha], ["portal", true]);
+    const cap = async () => (await pub("POST", `/exams/${id}/captcha`, {})).body;
+    const c1 = await cap(); assert.ok(c1.image.startsWith("data:image/png;base64,")); assert.ok(seen.some((x) => x.u.includes("/captcha") && x.cookie.includes("sid=abc"))); // cookie from the form page is carried
+    const body = (o) => ({ application_no: "202653208551", dob: "2002-01-19", consent: true, ...o });
+    assert.equal((await pub("POST", `/exams/${id}/verify`, body({ captcha_id: c1.captcha_id, captcha_text: "ab12c", consent: false }))).status, 400); // consent required
+    const c2 = await cap();
+    assert.equal((await pub("POST", `/exams/${id}/verify`, body({ captcha_id: c2.captcha_id, captcha_text: "wrong" }))).status, 422); // portal refuses
+    assert.equal((await pub("POST", `/exams/${id}/verify`, body({ captcha_id: c2.captcha_id, captcha_text: "ab12c" }))).status, 400); // captcha is single-use
+    assert.equal((await pub("POST", `/exams/${id}/verify`, body({ captcha_text: "ab12c" }))).status, 400); // missing captcha
+    const c3 = await cap();
+    const ok = await pub("POST", `/exams/${id}/verify`, body({ captcha_id: c3.captcha_id, captcha_text: "ab12c" })); assert.equal(ok.status, 201);
+    assert.equal(ok.body.verification.status, "approved"); assert.equal(ok.body.card.name, "RAM PRAKASH"); assert.equal(ok.body.card.father_name, "OM PRAKASH"); assert.equal(ok.body.card.roll_no, "1368024"); assert.ok(ok.body.token);
+    const row = db.raw.prepare("SELECT * FROM omr_verifications WHERE exam_id=?").get(id);
+    assert.deepEqual([row.method, row.name, row.father_name, row.gender, row.category, row.exam_title, row.roll_last4, row.app_last4], ["portal", "RAM PRAKASH", "OM PRAKASH", "MALE", "OBC", "CET Senior Secondary 2026", "8024", "8551"]);
+    assert.ok(!JSON.stringify(row).includes("202653208551") && !JSON.stringify(row).includes("1368024") && !JSON.stringify(row).includes("2002")); // nothing raw stored
+    assert.equal((await pub("GET", `/exams/${id}`, undefined, ok.body.token)).body.verification.father_name, "OM PRAKASH");
+    // returning student needs no captcha
+    assert.equal((await pub("POST", `/exams/${id}/verify`, body({}))).body.returning, true);
+    // admin can test the portal connection (shows the captcha it received)
+    assert.ok((await A("POST", `/exams/${id}/portal-test`, {})).body.image.startsWith("data:image/png"));
+    // portal down => friendly 502, nothing stored
+    globalThis.fetch = async (url, init) => { if (String(url).startsWith("https://portal.example")) throw new Error("down"); return realFetch(url, init); };
+    assert.equal((await pub("POST", `/exams/${id}/captcha`, {})).status, 502);
+  } finally { globalThis.fetch = realFetch; }
 });
