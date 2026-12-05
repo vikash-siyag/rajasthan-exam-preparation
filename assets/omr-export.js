@@ -57,8 +57,10 @@
     F("400", 26);
     var rows = [["Shift", data.shift], ["Paper series", (data.series ? data.series.code : "-") + (data.series && data.series.symbol ? "  " + data.series.symbol : "")], ["Exam date", E.exam_date || "-"], ["Submission ID", data.submission_id], ["Submitted", String(data.submitted_at || "").replace("T", " ").slice(0, 16) + " UTC"]];
     if (data.student_name) rows.unshift(["Student", data.student_name]);
+    var symImg = null;
+    if (data.series && data.series.symbol_img) symImg = await new Promise(function (res) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { res(null); }; im.src = data.series.symbol_img; });
     y += 6;
-    rows.forEach(function (r) { F("400", 25); T(r[0], pad, y, SOFT); F("600", 27); T(r[1], pad + 250, y, INK); y += 42; });
+    rows.forEach(function (r) { F("400", 25); T(r[0], pad, y, SOFT); F("600", 27); T(r[1], pad + 250, y, INK); if (r[0] === "Paper series" && symImg) g.drawImage(symImg, pad + 250 + g.measureText(r[1]).width + 14, y - 26, 30, 30); y += 42; });
     y += 8;
 
     // score highlight
