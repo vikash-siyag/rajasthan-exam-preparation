@@ -25,3 +25,8 @@ Exam CRUD with every marking rule configurable (total Q, max marks, +marks, nega
 * Admin page is desktop-first; wide tables scroll horizontally on phones. Rescore is chunked (10/request) for D1 per-request limits - the UI loops automatically.
 * Not tested on real Android devices, under load, or with Hindi PDF fonts beyond the Hind web font.
 * `wrangler deploy` replaces dashboard-only bindings: see the R2 warning in wrangler.toml.
+
+## Update 9c additions
+Same series code with different symbols + symbol image upload/paste - N submissions per student (default 3) with "Change answers" - Bubble/Question answer modes - no login page (application no. + DOB sessions, returning sign-in) - verification method 4 (portal captcha relay, configurable) with admin "Test portal captcha".
+Tests: 51 automated (incl. mock portal, 3-attempt locking, parallel double-click, public sessions) + Chromium E2E of the whole no-login flow.
+**Not verified:** method 4 against the real RSSB portal (no internet access here, endpoints unknown to me). The sessions-by-application-number design means DOB+application number are the only secret.
