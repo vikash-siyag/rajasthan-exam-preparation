@@ -1,0 +1,26 @@
+-- Rolls back 010 (run BEFORE the 009/008 rollbacks).
+DROP TABLE IF EXISTS omr_portal_sessions;
+DROP TABLE IF EXISTS omr_attempts;
+ALTER TABLE omr_series DROP COLUMN display_code;
+ALTER TABLE omr_series DROP COLUMN symbol_img;
+ALTER TABLE omr_exams DROP COLUMN max_submissions;
+ALTER TABLE omr_submissions DROP COLUMN attempts_used;
+ALTER TABLE omr_submissions DROP COLUMN updated_at;
+ALTER TABLE omr_verifications DROP COLUMN father_name;
+ALTER TABLE omr_verifications DROP COLUMN gender;
+ALTER TABLE omr_verifications DROP COLUMN category;
+ALTER TABLE omr_verifications DROP COLUMN exam_title;
+ALTER TABLE omr_verifications DROP COLUMN roll_last4;
+ALTER TABLE omr_exam_settings DROP COLUMN verify_portal;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_form_url;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_captcha_url;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_submit_url;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_method;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_app_field;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_dob_field;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_captcha_field;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_dob_format;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_extra_fields;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_success_text;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_fail_text;
+ALTER TABLE omr_exam_settings DROP COLUMN portal_parse;
