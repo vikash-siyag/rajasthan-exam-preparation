@@ -49,7 +49,8 @@ export function validateRows(rows, ctx) {
     const status = String(r.status || "active").trim().toLowerCase();
     if (!["active", "bonus", "cancelled"].includes(status)) add(line, `invalid status "${r.status}"`);
     let correct = String(r.correct || "").toUpperCase().replace(/\s+/g, "");
-    if (status === "active") {
+    if (status === "active" && ctx.keyless && !correct) { /* paper without key: filled later from the master key */ }
+    else if (status === "active") {
       if (!correct) add(line, `Q${qno}: missing correct answer`);
       else if (!correct.split(",").every((x) => ["A", "B", "C", "D"].includes(x))) add(line, `Q${qno}: invalid answer "${r.correct}" (use A, B, C, D or A,B for multiple accepted)`);
     } else if (correct && !correct.split(",").every((x) => ["A", "B", "C", "D"].includes(x))) add(line, `Q${qno}: invalid answer "${r.correct}"`);
@@ -57,7 +58,7 @@ export function validateRows(rows, ctx) {
     if (!Number.isInteger(seq) || seq < 1) add(line, `invalid sequence "${r.seq}"`);
     else if (seenSeq.has(seq)) add(line, `duplicate sequence ${seq} (first at row ${seenSeq.get(seq)})`); else seenSeq.set(seq, line);
     const subject = String(r.subject || "").trim();
-    if (!subject) add(line, `Q${qno}: subject missing`);
+    if (!subject) { if (!ctx.keyless) add(line, `Q${qno}: subject missing`); }
     else if (!ctx.create_subjects && !ctx.subjects.has(subject.toLowerCase())) add(line, `Q${qno}: unknown subject "${subject}"`);
     const num = (v, label) => { if (v === undefined || v === "" || v === null) return null; const n = Number(v); if (!Number.isFinite(n) || n < 0) { add(line, `${label} must be a non-negative number`); return null; } return n; };
     const marks = num(r.marks, "marks"), neg = num(r.neg_marks, "neg_marks");

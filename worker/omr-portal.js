@@ -1,7 +1,8 @@
 // Portal (captcha-relay) verification: the STUDENT solves the official portal's captcha in our page; the server relays the
 // student's own application number + date of birth + captcha to the portal and reads the admit-card response.
 // Nothing here solves or bypasses captchas. All URLs/fields are admin-configured; nothing is hard-coded to a portal.
-const UA = "Mozilla/5.0 (compatible; RajasthanExamPreparation/1.0; +https://rajasthan-exam-preparation.pages.dev)";
+const UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const decodeEntities = (s) => String(s).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const cleanText = (s) => decodeEntities(String(s).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 120);
 const jarStr = (j) => Object.entries(j).map(([k, v]) => `${k}=${v}`).join("; ");
@@ -17,7 +18,7 @@ export function parseHidden(html) {
   }
   return out;
 }
-export const formatDob = (iso, fmt) => { const [y, m, d] = iso.split("-"); return String(fmt || "DD/MM/YYYY").replace("YYYY", y).replace("MM", m).replace("DD", d); };
+export const formatDob = (iso, fmt) => { const [y, m, d] = iso.split("-"); return String(fmt || "DD/MM/YYYY").replace("YYYY", y).replace("Mon", MON[Number(m) - 1]).replace("MM", m).replace("DD", d); };
 export function extractDetails(text, parseJson) {
   let map = {}; try { map = JSON.parse(parseJson || "{}"); } catch {}
   const out = {};
@@ -65,7 +66,7 @@ export async function portalVerify(DB, examId, st, p) {
   f[st.portal_app_field] = p.application_no; f[st.portal_dob_field] = formatDob(p.dob, st.portal_dob_format);
   if (st.portal_captcha_field) f[st.portal_captcha_field] = p.captcha_text;
   const isGet = st.portal_method === "GET"; let url = new URL(st.portal_submit_url);
-  const init = { method: isGet ? "GET" : "POST", headers: { "User-Agent": UA, Cookie: jarStr(jar), Accept: "text/html,application/pdf,application/json,*/*", ...(st.portal_form_url ? { Referer: st.portal_form_url } : {}) }, redirect: "follow", signal: AbortSignal.timeout(15000) };
+  const init = { method: isGet ? "GET" : "POST", headers: { "User-Agent": UA, Cookie: jarStr(jar), Accept: "text/html,application/pdf,application/json,*/*", ...(st.portal_form_url ? { Referer: st.portal_form_url } : {}), Origin: new URL(st.portal_submit_url).origin }, redirect: "follow", signal: AbortSignal.timeout(15000) };
   if (isGet) for (const k in f) url.searchParams.set(k, f[k]); else { init.headers["Content-Type"] = "application/x-www-form-urlencoded"; init.body = new URLSearchParams(f).toString(); }
   let res, text = "";
   try { res = await fetch(url, init); } catch { return { error: "The official portal is not reachable right now. Please try again later.", status: 502 }; }
@@ -76,6 +77,10 @@ export async function portalVerify(DB, examId, st, p) {
   const has = (needle) => needle && text.toLowerCase().includes(String(needle).toLowerCase());
   let good = res.ok; if (st.portal_success_text) good = res.ok && has(st.portal_success_text);
   if (good && st.portal_fail_text && has(st.portal_fail_text)) good = false;
+  const details = extractDetails(text, st.portal_parse);
+  // Safety: with no success text configured, success needs at least a name read from the reply (never trust "HTTP 200" alone).
+  if (!st.portal_success_text && !details.name) good = false;
+  if (p.debug) return { ok: good, debug: { status: res.status, content_type: ct, final_url: res.url, details, text_preview: text.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 2500), html_preview: text.slice(0, 2500) } };
   if (!good) return { error: "The official portal did not accept these details. Check the application number, date of birth and captcha, then try again.", status: 422 };
-  return { ok: true, details: extractDetails(text, st.portal_parse) };
+  return { ok: true, details };
 }

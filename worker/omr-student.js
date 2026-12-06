@@ -2,6 +2,7 @@
 import { scoreSubmission, finalize, normalizedFrom, validAnswer } from "./omr-score.js";
 import { readUpload, now, num, isLink, normalizeLink } from "./omr.js";
 import { portalCaptcha, portalVerify } from "./omr-portal.js";
+import { detectSets, pickBest, refreshKeyString } from "./omr-keys.js";
 
 const negExpr = (e) => (e.negative_den === 1 ? String(e.negative_num) : `${e.negative_num}/${e.negative_den}`);
 const maskName = (n) => { const p = String(n || "Student").trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0].toUpperCase()}.` : p[0]; };
@@ -13,7 +14,7 @@ function publicExam(e) {
     id: e.id, name: e.name, exam_date: e.exam_date, description: e.description, instructions: e.instructions, status: e.status,
     total_questions: e.total_questions, max_marks: e.max_marks, duration_minutes: e.duration_minutes,
     marking: { correct: e.correct_marks, negative: negExpr(e), unattempted: e.unattempted_marks, has_option_e: !!e.has_option_e, e_marks: e.e_marks },
-    qualify_percent: e.qualify_percent, result_visibility: e.result_visibility, verification_mode: e.verification_mode, max_submissions: e.max_submissions,
+    qualify_percent: e.qualify_percent, result_visibility: e.result_visibility, verification_mode: e.verification_mode, max_submissions: e.max_submissions, max_set_changes: e.max_set_changes,
   };
 }
 
@@ -64,6 +65,18 @@ export async function studentRoutes(c) {
     const v = await myVer(e.id), s2 = await mySub(e.id), d = u ? await DB.prepare("SELECT series_id,paper_confirmed_at FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id).first() : null;
     const st = await getSt(e.id);
     return ok({ signed_in: !!u, verify: verifyInfo(e, st), files_enabled: !!env.FILES, exam: publicExam(e), shifts, verification: verInfo(v), submission_id: s2 ? s2.id : null, attempts: s2 ? { used: s2.attempts_used, max: e.max_submissions } : null, draft: d ? { series_id: d.series_id, confirmed: !!d.paper_confirmed_at } : null });
+  }
+
+  // ---- live numbers for the home screen (public, cached 5 minutes) ----
+  r = path.match(/^\/api\/omr\/exams\/(\d+)\/live$/);
+  if (r && m === "GET") {
+    const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
+    const sheets = (await DB.prepare("SELECT COUNT(*) n FROM omr_submissions WHERE exam_id=? AND is_valid=1").bind(e.id).first()).n;
+    const signed = (await DB.prepare("SELECT COUNT(*) n FROM omr_verifications WHERE exam_id=? AND status='approved'").bind(e.id).first()).n;
+    const shifts = (await DB.prepare("SELECT h.id,h.name,h.shift_date,COUNT(s.id) n,SUM(CASE WHEN UPPER(v.gender)='MALE' THEN 1 ELSE 0 END) male,SUM(CASE WHEN UPPER(v.gender)='FEMALE' THEN 1 ELSE 0 END) female FROM omr_shifts h LEFT JOIN omr_submissions s ON s.shift_id=h.id AND s.is_valid=1 LEFT JOIN omr_verifications v ON v.id=s.verification_id WHERE h.exam_id=? AND h.is_active=1 GROUP BY h.id ORDER BY h.sort_order,h.id").bind(e.id).all()).results;
+    const cats = (await DB.prepare("SELECT UPPER(v.category) name,COUNT(*) n FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id WHERE s.exam_id=? AND s.is_valid=1 AND v.category IS NOT NULL AND v.category!='' GROUP BY UPPER(v.category) ORDER BY n DESC").bind(e.id).all()).results;
+    const g = await DB.prepare("SELECT SUM(CASE WHEN UPPER(v.gender)='MALE' THEN 1 ELSE 0 END) male,SUM(CASE WHEN UPPER(v.gender)='FEMALE' THEN 1 ELSE 0 END) female FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id WHERE s.exam_id=? AND s.is_valid=1").bind(e.id).first();
+    return new Response(JSON.stringify({ ok: true, updated_at: now(), sheets, signed_in: signed, shifts, categories: cats.map((x) => ({ ...x, pct: sheets ? Math.round((x.n / sheets) * 100) : 0 })), gender: { male: g.male || 0, female: g.female || 0 } }), { headers: c.hdr({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300" }) });
   }
 
   // ---- captcha of the official portal (student solves it; only for the "portal" verification method) ----
@@ -122,7 +135,8 @@ export async function studentRoutes(c) {
       if (rr.error) return bad(rr.error, rr.status);
       status = "approved"; method = "portal"; det = rr.details || {}; note = "Verified from the official admit card";
     }
-    const shown = det.name || offName || name;
+    let shown = det.name || offName || name;
+    if (!shown && mode === "portal") shown = "Student •••" + app.slice(-4); // the portal reply had no readable name: never block verification for that
     if (!shown || shown.length < 2 || shown.length > 80) return bad("Enter your name (2-80 characters)");
     const rollVal = roll || (det.roll_no ? cleanId(det.roll_no, 3, 30) : null);
     const rh = rollVal ? await c.hash("roll", e.id, rollVal) : null;
@@ -177,7 +191,7 @@ export async function studentRoutes(c) {
     const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
     if (!(await approved(e.id))) return bad("Your identity verification is not approved yet", 403);
     const sh = await DB.prepare("SELECT id,name FROM omr_shifts WHERE id=? AND exam_id=? AND is_active=1").bind(num(r[2]), e.id).first(); if (!sh) return bad("Shift not found", 404);
-    const series = (await DB.prepare("SELECT id,COALESCE(display_code,code) AS code,symbol,symbol_img,(preview_key IS NOT NULL) has_preview,(paper_pdf_key IS NOT NULL) has_pdf,preview_key,paper_pdf_key FROM omr_series WHERE shift_id=? AND exam_id=? AND is_active=1 ORDER BY code").bind(sh.id, e.id).all()).results.map(({ preview_key, paper_pdf_key, ...x }) => ({ ...x, has_preview: !!x.has_preview, has_pdf: !!x.has_pdf, preview_url: isLink(preview_key) ? preview_key : null, paper_url: isLink(paper_pdf_key) ? paper_pdf_key : null }));
+    const series = (await DB.prepare("SELECT id,COALESCE(display_code,code) AS code,symbol,symbol_img,set_label,(preview_key IS NOT NULL) has_preview,(paper_pdf_key IS NOT NULL) has_pdf,preview_key,paper_pdf_key FROM omr_series WHERE shift_id=? AND exam_id=? AND is_active=1 ORDER BY code").bind(sh.id, e.id).all()).results.map(({ preview_key, paper_pdf_key, ...x }) => ({ ...x, has_preview: !!x.has_preview, has_pdf: !!x.has_pdf, preview_url: isLink(preview_key) ? preview_key : null, paper_url: isLink(paper_pdf_key) ? paper_pdf_key : null }));
     return ok({ shift: sh, series });
   }
   r = path.match(/^\/api\/omr\/(preview|paper)\/(\d+)$/);
@@ -209,7 +223,7 @@ export async function studentRoutes(c) {
     return ok({ confirmed: true, series_id: s.id });
   }
 
-  // ---- answer sheet: exact original order, NEVER includes the answer key ----
+  // ---- answer sheet: bubble rows 1..N (set unknown) or, once a set is known, the exact original question order. NEVER includes the key ----
   r = path.match(/^\/api\/omr\/exams\/(\d+)\/sheet$/);
   if (r && m === "GET") {
     const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
@@ -218,10 +232,15 @@ export async function studentRoutes(c) {
     if (sub && sub.attempts_used >= e.max_submissions) return bad(`All ${e.max_submissions} submission(s) are used. Your answers are locked.`, 409);
     if (e.status !== "open") return bad("Submissions are closed", 409);
     const d = await DB.prepare("SELECT * FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id).first();
-    if (!d || !d.series_id || !d.paper_confirmed_at) return bad("Please confirm your question paper first", 409);
-    const s = await DB.prepare("SELECT s.id,COALESCE(s.display_code,s.code) AS code,s.symbol,s.symbol_img,h.id shift_id,h.name shift_name FROM omr_series s JOIN omr_shifts h ON h.id=s.shift_id WHERE s.id=?").bind(d.series_id).first();
-    const qs = (await DB.prepare("SELECT qno,seq,question_text text,opt_a a,opt_b b,opt_c c,opt_d d,opt_e e,status FROM omr_questions WHERE series_id=? ORDER BY seq").bind(d.series_id).all()).results;
-    return ok({ exam: publicExam(e), series: s, questions: qs.map((q) => ({ qno: q.qno, seq: q.seq, text: q.text, cancelled: q.status === "cancelled", options: { A: q.a, B: q.b, C: q.c, D: q.d, ...(e.has_option_e ? { E: q.e || "E" } : {}) } })), answers: JSON.parse(d.answers_json || "{}"), attempt: { next: (sub ? sub.attempts_used : 0) + 1, max: e.max_submissions } });
+    if (sub && !d) return bad("Tap “Change answers” to edit your saved answers.", 409);
+    const attempt = { next: (sub ? sub.attempts_used : 0) + 1, max: e.max_submissions };
+    if (d && d.series_id) {
+      const s2 = await DB.prepare("SELECT s.id,COALESCE(s.display_code,s.code) AS code,s.symbol,s.symbol_img,s.set_label,h.id shift_id,h.name shift_name FROM omr_series s JOIN omr_shifts h ON h.id=s.shift_id WHERE s.id=?").bind(d.series_id).first();
+      const qs = (await DB.prepare("SELECT qno,seq,question_text text,opt_a a,opt_b b,opt_c c,opt_d d,opt_e e,status FROM omr_questions WHERE series_id=? ORDER BY seq").bind(d.series_id).all()).results;
+      return ok({ exam: publicExam(e), series: s2, set_known: true, manual: !!d.paper_confirmed_at, questions: qs.map((q) => ({ qno: q.qno, seq: q.seq, text: q.text, cancelled: q.status === "cancelled", options: { A: q.a, B: q.b, C: q.c, D: q.d, ...(e.has_option_e ? { E: q.e || "E" } : {}) } })), answers: JSON.parse(d.answers_json || "{}"), attempt });
+    }
+    const questions = Array.from({ length: e.total_questions }, (_, i) => ({ qno: i + 1, seq: i + 1, text: null, cancelled: false, options: { A: null, B: null, C: null, D: null, ...(e.has_option_e ? { E: "E" } : {}) } }));
+    return ok({ exam: publicExam(e), series: null, set_known: false, questions, answers: d ? JSON.parse(d.answers_json || "{}") : {}, attempt });
   }
 
   function cleanAnswers(raw, qnos, hasE) {
@@ -239,19 +258,19 @@ export async function studentRoutes(c) {
   r = path.match(/^\/api\/omr\/exams\/(\d+)\/draft$/);
   if (r && m === "PUT") {
     const e = await c.getExam(num(r[1])); if (!e || e.status !== "open") return bad("This exam is not open", 409);
+    if (!(await approved(e.id))) return bad("Your identity verification is not approved yet", 403);
     const sub0 = await mySub(e.id);
     if (sub0 && sub0.attempts_used >= e.max_submissions) return bad(`All ${e.max_submissions} submission(s) are used. Your answers are locked.`, 409);
-    const d = await DB.prepare("SELECT series_id,paper_confirmed_at FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id).first();
-    if (!d || !d.series_id || !d.paper_confirmed_at) return bad("Please confirm your question paper first", 409);
     if (await c.limited("omr:d:" + u.id, 240, 900000)) return bad("Too many saves. Slow down.", 429);
     const b = await c.body(); if (!b) return bad("Invalid request");
-    const qnos = new Set((await DB.prepare("SELECT qno FROM omr_questions WHERE series_id=?").bind(d.series_id).all()).results.map((x) => x.qno));
+    const d = await DB.prepare("SELECT series_id FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id).first();
+    const qnos = d && d.series_id ? new Set((await DB.prepare("SELECT qno FROM omr_questions WHERE series_id=?").bind(d.series_id).all()).results.map((x) => x.qno)) : new Set(Array.from({ length: e.total_questions }, (_, i) => i + 1));
     const cl = cleanAnswers(b.answers, qnos, !!e.has_option_e); if (cl.error) return bad(cl.error);
-    await DB.prepare("UPDATE omr_drafts SET answers_json=?,updated_at=? WHERE exam_id=? AND user_id=?").bind(JSON.stringify(cl.answers), now(), e.id, u.id).run();
+    await DB.prepare("INSERT INTO omr_drafts(exam_id,user_id,series_id,paper_confirmed_at,answers_json,updated_at) VALUES(?,?,NULL,NULL,?,?) ON CONFLICT(exam_id,user_id) DO UPDATE SET answers_json=excluded.answers_json,updated_at=excluded.updated_at").bind(e.id, u.id, JSON.stringify(cl.answers), now()).run();
     return ok({ saved: Object.keys(cl.answers).length });
   }
 
-  // ---- FINAL SUBMISSION: atomic, idempotent, one per student (DB UNIQUE constraints) ----
+  // ---- SAVE / FINAL SUBMISSION: atomic, idempotent. The set (shift + series) is detected automatically unless the student chose one ----
   r = path.match(/^\/api\/omr\/exams\/(\d+)\/submit$/);
   if (r && m === "POST") {
     const e = await c.getExam(num(r[1])); if (!e) return bad("Exam not found", 404);
@@ -267,10 +286,18 @@ export async function studentRoutes(c) {
     const v = await approved(e.id); if (!v) return bad("Your identity verification is not approved yet", 403);
     if (await c.limited("omr:s:" + u.id, 12, 900000)) return bad("Too many attempts. Try again later.", 429);
     const d = await DB.prepare("SELECT * FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id).first();
-    if (!d || !d.series_id || !d.paper_confirmed_at) return bad("Please confirm your question paper first", 409);
-    if (num(b.series_id) !== d.series_id) return bad("Paper series does not match your confirmed paper", 409);
-    if (prior && prior.series_id !== d.series_id) return bad("You can only edit answers of the paper series you already submitted.", 409);
-    const ser = await DB.prepare("SELECT s.id,s.shift_id,s.key_version FROM omr_series s JOIN omr_shifts h ON h.id=s.shift_id WHERE s.id=? AND s.exam_id=? AND s.is_active=1 AND h.is_active=1").bind(d.series_id, e.id).first();
+    const cl0 = cleanAnswers(b.answers, new Set(Array.from({ length: e.total_questions }, (_, i) => i + 1)), !!e.has_option_e); if (cl0.error) return bad(cl0.error);
+    // which set? explicit choice > previous manual choice > automatic best match
+    let serId = b.series_id ? num(b.series_id) : d && d.series_id && d.paper_confirmed_at ? d.series_id : null, source = serId ? "manual" : "auto", detection = null;
+    if (!serId && prior && prior.set_source === "manual") { serId = prior.series_id; source = "manual"; }
+    if (b.series_id && d && d.series_id && d.paper_confirmed_at && num(b.series_id) !== d.series_id) return bad("Paper series does not match your confirmed paper", 409);
+    if (serId && prior && serId !== prior.series_id) return bad("To change your set use “Not your set? Choose your own”.", 409);
+    if (!serId) {
+      const cands = await detectSets(DB, e.id, cl0.answers, e.total_questions), pk = pickBest(cands, Object.keys(cl0.answers).length);
+      if (!pk) return bad("The answer keys are not ready yet, so your set cannot be detected. Please try again later.", 409);
+      serId = pk.best.series_id; detection = { confident: pk.confident, margin: pk.margin, matches: pk.best.matches };
+    }
+    const ser = await DB.prepare("SELECT s.id,s.shift_id,s.key_version FROM omr_series s JOIN omr_shifts h ON h.id=s.shift_id WHERE s.id=? AND s.exam_id=? AND s.is_active=1 AND h.is_active=1").bind(serId, e.id).first();
     if (!ser) return bad("Paper series is not available", 409);
     const qs = (await DB.prepare("SELECT qno,correct,status,marks,neg_marks,subject_id FROM omr_questions WHERE series_id=? ORDER BY seq").bind(ser.id).all()).results;
     if (qs.length !== e.total_questions || qs.some((q) => q.status === "active" && !q.correct)) return bad("The answer key for this paper is not ready. Please contact the admin.", 409);
@@ -281,7 +308,9 @@ export async function studentRoutes(c) {
     const norm = nm ? normalizedFrom(sc.raw, nm.multiplier, nm.adjustment) : null;
     const fin = finalize(e, sc.raw, norm, sc.max), normAdj = norm === null ? null : Math.round((norm - sc.raw) * 1e4) / 1e4;
     const id = prior ? prior.id : "OMR" + new Date().toISOString().slice(0, 10).replace(/-/g, "") + "-" + Array.from(crypto.getRandomValues(new Uint8Array(4)), (x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
-    const ts = now(), attemptNo = prior ? prior.attempts_used + 1 : 1;
+    const ts = now(), attemptNo = prior ? prior.attempts_used + 1 : 1, answered = Object.keys(cl.answers).length;
+    let changed = answered;
+    if (prior) { const old = Object.fromEntries((await DB.prepare("SELECT qno,selected FROM omr_answers WHERE submission_id=? AND selected IS NOT NULL").bind(id).all()).results.map((x) => [x.qno, x.selected])); changed = 0; for (let q = 1; q <= e.total_questions; q++) if ((old[q] || null) !== (cl.answers[q] || null)) changed++; }
     const ansJson = JSON.stringify(sc.per.map((p) => ({ q: p.qno, s: p.selected, r: p.result, m: p.marks })));
     const subJson = JSON.stringify(sc.subjects);
     const insAnswers = "INSERT OR REPLACE INTO omr_answers(submission_id,qno,selected,result,marks) SELECT ?,json_extract(j.value,'$.q'),json_extract(j.value,'$.s'),json_extract(j.value,'$.r'),json_extract(j.value,'$.m') FROM json_each(?) j WHERE EXISTS(SELECT 1 FROM omr_submissions WHERE id=? AND idempotency_key=?)";
@@ -289,14 +318,14 @@ export async function studentRoutes(c) {
     try {
       const stmts = [];
       if (!prior) {
-        stmts.push(DB.prepare("INSERT INTO omr_submissions(id,exam_id,user_id,verification_id,shift_id,series_id,app_hash,roll_hash,idempotency_key,submitted_at,updated_at,attempts_used,key_version_used,total_questions,correct_count,wrong_count,unattempted_count,e_count,positive_marks,negative_marks,raw_score,norm_adjustment,normalized_score,final_score,max_marks,percentage,qualified,scored_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .bind(id, e.id, u.id, v.id, ser.shift_id, ser.id, v.app_hash, v.roll_hash, idemKey, ts, ts, ser.key_version, sc.total, sc.correct, sc.wrong, sc.blank, sc.e_count, sc.positive, sc.negative, sc.raw, normAdj, norm, fin.final, sc.max, fin.percentage, fin.qualified, ts));
+        stmts.push(DB.prepare("INSERT INTO omr_submissions(id,exam_id,user_id,verification_id,shift_id,series_id,app_hash,roll_hash,idempotency_key,submitted_at,updated_at,attempts_used,set_source,key_version_used,total_questions,correct_count,wrong_count,unattempted_count,e_count,positive_marks,negative_marks,raw_score,norm_adjustment,normalized_score,final_score,max_marks,percentage,qualified,scored_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(id, e.id, u.id, v.id, ser.shift_id, ser.id, v.app_hash, v.roll_hash, idemKey, ts, ts, source, ser.key_version, sc.total, sc.correct, sc.wrong, sc.blank, sc.e_count, sc.positive, sc.negative, sc.raw, normAdj, norm, fin.final, sc.max, fin.percentage, fin.qualified, ts));
       } else {
-        stmts.push(DB.prepare("UPDATE omr_submissions SET key_version_used=?,total_questions=?,correct_count=?,wrong_count=?,unattempted_count=?,e_count=?,positive_marks=?,negative_marks=?,raw_score=?,norm_adjustment=?,normalized_score=?,final_score=?,max_marks=?,percentage=?,qualified=?,scored_at=?,updated_at=?,attempts_used=?,idempotency_key=? WHERE id=? AND attempts_used=?")
-          .bind(ser.key_version, sc.total, sc.correct, sc.wrong, sc.blank, sc.e_count, sc.positive, sc.negative, sc.raw, normAdj, norm, fin.final, sc.max, fin.percentage, fin.qualified, ts, ts, attemptNo, idemKey, id, prior.attempts_used));
+        stmts.push(DB.prepare("UPDATE omr_submissions SET shift_id=?,series_id=?,key_version_used=?,total_questions=?,correct_count=?,wrong_count=?,unattempted_count=?,e_count=?,positive_marks=?,negative_marks=?,raw_score=?,norm_adjustment=?,normalized_score=?,final_score=?,max_marks=?,percentage=?,qualified=?,scored_at=?,updated_at=?,attempts_used=?,idempotency_key=? WHERE id=? AND attempts_used=?")
+          .bind(ser.shift_id, ser.id, ser.key_version, sc.total, sc.correct, sc.wrong, sc.blank, sc.e_count, sc.positive, sc.negative, sc.raw, normAdj, norm, fin.final, sc.max, fin.percentage, fin.qualified, ts, ts, attemptNo, idemKey, id, prior.attempts_used));
       }
       stmts.push(DB.prepare(insAnswers).bind(id, ansJson, id, idemKey), DB.prepare(insStats).bind(id, subJson, id, idemKey),
-        DB.prepare("INSERT INTO omr_attempts(submission_id,attempt_no,idempotency_key,submitted_at,raw_score) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM omr_submissions WHERE id=? AND idempotency_key=?)").bind(id, attemptNo, idemKey, ts, sc.raw, id, idemKey),
+        DB.prepare("INSERT INTO omr_attempts(submission_id,attempt_no,idempotency_key,submitted_at,raw_score,answered,changed) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM omr_submissions WHERE id=? AND idempotency_key=?)").bind(id, attemptNo, idemKey, ts, sc.raw, answered, changed, id, idemKey),
         DB.prepare("DELETE FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id));
       await DB.batch(stmts);
     } catch (err) {
@@ -312,12 +341,12 @@ export async function studentRoutes(c) {
     }
     const after = await mySub(e.id);
     if (!after || after.idempotency_key !== idemKey) return bad("Another save happened at the same time. Please reload and check your answers.", 409);
-    await c.audit(u.id, prior ? "resubmit" : "submit", "submission", id, { exam: e.id, series: ser.id, attempt: attemptNo });
-    return ok({ submission: subView(after, e) }, prior ? 200 : 201);
+    await c.audit(u.id, prior ? "resubmit" : "submit", "submission", id, { exam: e.id, series: ser.id, attempt: attemptNo, set: source });
+    return ok({ submission: subView(after, e), detection }, prior ? 200 : 201);
   }
-  function subView(s2, e) { return { id: s2.id, submitted_at: s2.submitted_at, updated_at: s2.updated_at, status: s2.status, exam_id: s2.exam_id, shift_id: s2.shift_id, series_id: s2.series_id, attempts_used: s2.attempts_used, max_submissions: e.max_submissions, can_edit: s2.attempts_used < e.max_submissions && e.status === "open" }; }
+  function subView(s2, e) { return { id: s2.id, submitted_at: s2.submitted_at, updated_at: s2.updated_at, status: s2.status, exam_id: s2.exam_id, shift_id: s2.shift_id, series_id: s2.series_id, attempts_used: s2.attempts_used, max_submissions: e.max_submissions, can_edit: s2.attempts_used < e.max_submissions && e.status === "open", set_source: s2.set_source, set_changes_left: Math.max(0, e.max_set_changes - s2.set_changes) }; }
 
-  // ---- "Change answers": reload the submitted answers into an editable draft (while attempts remain) ----
+  // ---- "Change answers": reload the saved answers into an editable draft (while attempts remain) ----
   r = path.match(/^\/api\/omr\/exams\/(\d+)\/edit-start$/);
   if (r && m === "POST") {
     const e = await c.getExam(num(r[1])); if (!e || e.status !== "open") return bad("This exam is not open", 409);
@@ -326,8 +355,37 @@ export async function studentRoutes(c) {
     if (!(await approved(e.id))) return bad("Your identity verification is not approved yet", 403);
     const rows = (await DB.prepare("SELECT qno,selected FROM omr_answers WHERE submission_id=? AND selected IS NOT NULL").bind(sub.id).all()).results;
     const ans = Object.fromEntries(rows.map((x) => [x.qno, x.selected]));
-    await DB.prepare("INSERT INTO omr_drafts(exam_id,user_id,series_id,paper_confirmed_at,answers_json,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(exam_id,user_id) DO UPDATE SET series_id=excluded.series_id,paper_confirmed_at=excluded.paper_confirmed_at,answers_json=excluded.answers_json,updated_at=excluded.updated_at").bind(e.id, u.id, sub.series_id, now(), JSON.stringify(ans), now()).run();
+    await DB.prepare("INSERT INTO omr_drafts(exam_id,user_id,series_id,paper_confirmed_at,answers_json,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(exam_id,user_id) DO UPDATE SET series_id=excluded.series_id,paper_confirmed_at=excluded.paper_confirmed_at,answers_json=excluded.answers_json,updated_at=excluded.updated_at").bind(e.id, u.id, sub.series_id, sub.set_source === "manual" ? now() : null, JSON.stringify(ans), now()).run();
     return ok({ next_attempt: sub.attempts_used + 1, max: e.max_submissions });
+  }
+
+  // ---- "Not your set? Choose your own": move the saved answers to another shift/series and re-score (limited) ----
+  r = path.match(/^\/api\/omr\/exams\/(\d+)\/change-set$/);
+  if (r && m === "POST") {
+    const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
+    const sub = await mySub(e.id); if (!sub) return bad("Save your answers first", 404);
+    if (sub.set_changes >= e.max_set_changes) return bad(`You have used all ${e.max_set_changes} set changes.`, 409);
+    const b = await c.body() || {}, serId = num(b.series_id);
+    if (serId === sub.series_id) return bad("This is already your current set.", 400);
+    const ser = await DB.prepare("SELECT s.id,s.shift_id,s.key_version FROM omr_series s JOIN omr_shifts h ON h.id=s.shift_id WHERE s.id=? AND s.exam_id=? AND s.is_active=1 AND h.is_active=1").bind(serId, e.id).first();
+    if (!ser) return bad("Paper series is not available", 404);
+    const qs = (await DB.prepare("SELECT qno,correct,status,marks,neg_marks,subject_id FROM omr_questions WHERE series_id=? ORDER BY seq").bind(ser.id).all()).results;
+    if (qs.length !== e.total_questions || qs.some((q) => q.status === "active" && !q.correct)) return bad("The answer key for that set is not ready yet.", 409);
+    const answers = Object.fromEntries((await DB.prepare("SELECT qno,selected FROM omr_answers WHERE submission_id=? AND selected IS NOT NULL").bind(sub.id).all()).results.map((x) => [x.qno, x.selected]));
+    const sc = scoreSubmission(e, qs, answers);
+    const nm = await DB.prepare("SELECT multiplier,adjustment FROM omr_normalization WHERE exam_id=? AND shift_id=? AND is_active=1 ORDER BY id DESC LIMIT 1").bind(e.id, ser.shift_id).first();
+    const norm = nm ? normalizedFrom(sc.raw, nm.multiplier, nm.adjustment) : null, fin = finalize(e, sc.raw, norm, sc.max), ts = now();
+    const guard = "EXISTS(SELECT 1 FROM omr_submissions WHERE id=? AND series_id=?)";
+    await DB.batch([
+      DB.prepare("UPDATE omr_submissions SET shift_id=?,series_id=?,set_source='manual',set_changes=set_changes+1,key_version_used=?,correct_count=?,wrong_count=?,unattempted_count=?,e_count=?,positive_marks=?,negative_marks=?,raw_score=?,norm_adjustment=?,normalized_score=?,final_score=?,max_marks=?,percentage=?,qualified=?,scored_at=?,updated_at=? WHERE id=? AND set_changes=?")
+        .bind(ser.shift_id, ser.id, ser.key_version, sc.correct, sc.wrong, sc.blank, sc.e_count, sc.positive, sc.negative, sc.raw, norm === null ? null : Math.round((norm - sc.raw) * 1e4) / 1e4, norm, fin.final, sc.max, fin.percentage, fin.qualified, ts, ts, sub.id, sub.set_changes),
+      DB.prepare("INSERT OR REPLACE INTO omr_answers(submission_id,qno,selected,result,marks) SELECT ?,json_extract(j.value,'$.q'),json_extract(j.value,'$.s'),json_extract(j.value,'$.r'),json_extract(j.value,'$.m') FROM json_each(?) j WHERE " + guard).bind(sub.id, JSON.stringify(sc.per.map((p) => ({ q: p.qno, s: p.selected, r: p.result, m: p.marks }))), sub.id, ser.id),
+      DB.prepare("DELETE FROM omr_subject_stats WHERE submission_id=? AND " + guard).bind(sub.id, sub.id, ser.id),
+      DB.prepare("INSERT OR REPLACE INTO omr_subject_stats(submission_id,subject_id,total,attempted,correct,wrong,blank,e_count,marks,max_marks) SELECT ?,json_extract(j.value,'$.subject_id'),json_extract(j.value,'$.total'),json_extract(j.value,'$.attempted'),json_extract(j.value,'$.correct'),json_extract(j.value,'$.wrong'),json_extract(j.value,'$.blank'),json_extract(j.value,'$.e_count'),json_extract(j.value,'$.marks'),json_extract(j.value,'$.max_marks') FROM json_each(?) j WHERE " + guard).bind(sub.id, JSON.stringify(sc.subjects), sub.id, ser.id),
+    ]);
+    await c.audit(u.id, "set.change", "submission", sub.id, { from: sub.series_id, to: ser.id });
+    const after = await mySub(e.id);
+    return ok({ changed: after.series_id === ser.id, set_changes_left: Math.max(0, e.max_set_changes - after.set_changes) });
   }
 
   // ---- result dashboard ----
@@ -337,7 +395,7 @@ export async function studentRoutes(c) {
     const s = await mySub(e.id); if (!s) return bad("You have not submitted for this exam", 404);
     const base = { submission_id: s.id, submitted_at: s.submitted_at, exam: publicExam(e), predicted: true, notice: "Predicted / unofficial result based on your own OMR entries. Not an official RSSB result." };
     if (e.result_visibility === "hidden") return ok({ ...base, visible: false, message: "Results are not published yet." });
-    const [sh, se, v] = await Promise.all([DB.prepare("SELECT name FROM omr_shifts WHERE id=?").bind(s.shift_id).first(), DB.prepare("SELECT COALESCE(display_code,code) AS code,symbol,symbol_img FROM omr_series WHERE id=?").bind(s.series_id).first(), DB.prepare("SELECT name FROM omr_verifications WHERE id=?").bind(s.verification_id).first()]);
+    const [sh, se, v] = await Promise.all([DB.prepare("SELECT name FROM omr_shifts WHERE id=?").bind(s.shift_id).first(), DB.prepare("SELECT COALESCE(display_code,code) AS code,symbol,symbol_img,set_label FROM omr_series WHERE id=?").bind(s.series_id).first(), DB.prepare("SELECT name,category,gender FROM omr_verifications WHERE id=?").bind(s.verification_id).first()]);
     const subjects = (await DB.prepare("SELECT t.name,st.total,st.attempted,st.correct,st.wrong,st.blank,st.e_count,st.marks,st.max_marks FROM omr_subject_stats st JOIN omr_subjects t ON t.id=st.subject_id WHERE st.submission_id=? ORDER BY t.sort_order,t.id").bind(s.id).all()).results
       .map((x) => ({ ...x, accuracy: x.attempted ? Math.round((x.correct / x.attempted) * 10000) / 100 : 0, correctness_pct: x.total ? Math.round((x.correct / x.total) * 10000) / 100 : 0 }));
     let ranks = null;
@@ -351,10 +409,26 @@ export async function studentRoutes(c) {
         const tot = await DB.prepare(`SELECT COUNT(*) n,MAX(final_score) hi,AVG(final_score) av FROM omr_submissions WHERE exam_id=?${w} AND is_valid=1`).bind(...a).first();
         return { rank: higher + 1, participants: tot.n, highest: tot.hi, average: Math.round(tot.av * 100) / 100 };
       };
-      ranks = { shift: await rk(true), overall: await rk(false), label: "Predicted rank (unofficial)", tie_policy: pol };
+      const rkv = async (conds, vals) => {
+        const w = conds.map((x) => ` AND UPPER(v.${x})=UPPER(?)`).join(""), tie = pol === "earliest" ? " OR (s.final_score=? AND (s.submitted_at<? OR (s.submitted_at=? AND s.id<?)))" : "", extra = pol === "earliest" ? [s.final_score, s.submitted_at, s.submitted_at, s.id] : [];
+        const higher = (await DB.prepare(`SELECT COUNT(*) c FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id WHERE s.exam_id=? AND s.is_valid=1${w} AND (s.final_score>?${tie})`).bind(e.id, ...vals, s.final_score, ...extra).first()).c;
+        const tot = (await DB.prepare(`SELECT COUNT(*) n FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id WHERE s.exam_id=? AND s.is_valid=1${w}`).bind(e.id, ...vals).first()).n;
+        return { rank: higher + 1, participants: tot };
+      };
+      ranks = { shift: await rk(true), overall: await rk(false), label: "Predicted rank (unofficial)", tie_policy: pol, live: true };
+      if (v && v.category) ranks.category = { name: v.category, ...(await rkv(["category"], [v.category])) };
+      if (v && v.gender) ranks.gender = { name: v.gender, ...(await rkv(["gender"], [v.gender])) };
+      if (v && v.category && v.gender) ranks.category_gender = await rkv(["category", "gender"], [v.category, v.gender]);
     }
+    const shiftRows = (await DB.prepare("SELECT id,shift_date FROM omr_shifts WHERE exam_id=? AND is_active=1 ORDER BY sort_order,id").bind(e.id).all()).results;
+    const shiftNo = shiftRows.findIndex((x) => x.id === s.shift_id) + 1, saves = (await DB.prepare("SELECT attempt_no,submitted_at,answered,changed FROM omr_attempts WHERE submission_id=? ORDER BY attempt_no").bind(s.id).all()).results;
+    const negEach = e.negative_num / e.negative_den;
     return ok({
       ...base, visible: true, answers_visible: e.result_visibility === "full",
+      set: { source: s.set_source, changes_left: Math.max(0, e.max_set_changes - s.set_changes), max_changes: e.max_set_changes },
+      shift_info: { no: shiftNo || null, of: shiftRows.length, date: (shiftRows.find((x) => x.id === s.shift_id) || {}).shift_date || null },
+      breakdown: { correct_each: e.correct_marks, negative_each: Math.round(negEach * 1e4) / 1e4, negative_expr: e.negative_den === 1 ? String(e.negative_num) : `${e.negative_num}/${e.negative_den}`, qualify_marks: Math.round((s.max_marks * e.qualify_percent) / 100 * 100) / 100 },
+      saves,
       student_name: e.export_show_name ? v?.name : null,
       shift: sh?.name, shift_id: s.shift_id, series: se, submission_valid: !!s.is_valid, attempts: { used: s.attempts_used, max: e.max_submissions, can_edit: s.attempts_used < e.max_submissions && e.status === "open" },
       summary: { total_questions: s.total_questions, correct: s.correct_count, wrong: s.wrong_count, unattempted: s.unattempted_count, option_e: s.e_count, positive_marks: s.positive_marks, negative_marks: s.negative_marks, raw_score: s.raw_score, normalization_marks: s.norm_adjustment, normalized_score: s.normalized_score, final_score: s.final_score, max_marks: s.max_marks, percentage: s.percentage, qualified: !!s.qualified, qualify_percent: e.qualify_percent, qualify_basis: e.qualify_basis, normalization_applied: s.normalized_score !== null },

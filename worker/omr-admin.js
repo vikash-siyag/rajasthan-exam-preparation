@@ -3,7 +3,8 @@
 import { parseFraction, scoreSubmission, finalize, normalizedFrom } from "./omr-score.js";
 import { parseKeyFile, validateRows } from "./omr-import.js";
 import { readUpload, now, num, isLink, normalizeLink } from "./omr.js";
-import { portalCaptcha } from "./omr-portal.js";
+import { portalCaptcha, portalVerify } from "./omr-portal.js";
+import { refreshKeyString } from "./omr-keys.js";
 
 const SCORING = ["total_questions", "max_marks", "correct_marks", "negative_num", "negative_den", "unattempted_marks", "has_option_e", "e_marks", "special_rules", "qualify_percent", "qualify_basis"];
 const exprOf = (e) => (e.negative_den === 1 ? String(e.negative_num) : `${e.negative_num}/${e.negative_den}`);
@@ -15,14 +16,14 @@ const dateOk = (s) => !s || (/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(+new
 
 // Merge body onto existing exam row and validate EVERYTHING (marking rules are never hardcoded).
 function buildExam(b, cur) {
-  const e = { ...(cur || { total_questions: 120, max_marks: 240, duration_minutes: 180, correct_marks: 2, negative_num: 1, negative_den: 3, unattempted_marks: 0, has_option_e: 0, e_marks: 0, special_rules: null, qualify_percent: 40, qualify_basis: "final", result_visibility: "summary", leaderboard_visible: 1, rank_policy: "shared", verification_mode: "manual", max_submissions: 3, export_show_name: 1, export_show_rank: 1, export_show_subjects: 1 }) };
+  const e = { ...(cur || { total_questions: 120, max_marks: 240, duration_minutes: 180, correct_marks: 2, negative_num: 1, negative_den: 3, unattempted_marks: 0, has_option_e: 0, e_marks: 0, special_rules: null, qualify_percent: 40, qualify_basis: "final", result_visibility: "summary", leaderboard_visible: 1, rank_policy: "shared", verification_mode: "manual", max_submissions: 3, max_set_changes: 3, export_show_name: 1, export_show_rank: 1, export_show_subjects: 1 }) };
   if (b.name !== undefined || !cur) { e.name = str(b.name, 200); if (!e.name) return { error: "Examination name is required" }; }
   if (b.exam_date !== undefined) { if (!dateOk(b.exam_date)) return { error: "Exam date must be YYYY-MM-DD" }; e.exam_date = b.exam_date || null; }
   if (b.description !== undefined) e.description = str(b.description, 2000);
   if (b.instructions !== undefined) e.instructions = str(b.instructions, 5000);
   const intf = (k, lo, hi, label) => { if (b[k] === undefined) return null; const n = Number(b[k]); if (!Number.isInteger(n) || n < lo || n > hi) return `${label} must be a whole number ${lo}-${hi}`; e[k] = n; return null; };
   const numf = (k, lo, hi, label) => { if (b[k] === undefined) return null; const n = Number(b[k]); if (b[k] === "" || !Number.isFinite(n) || n < lo || n > hi) return `${label} must be a number ${lo} to ${hi}`; e[k] = n; return null; };
-  const errs = [intf("total_questions", 1, 500, "Total questions"), intf("duration_minutes", 1, 1440, "Duration (minutes)"), intf("max_submissions", 1, 10, "Submissions allowed per student"), numf("max_marks", 0.01, 100000, "Maximum marks"), numf("correct_marks", 0, 1000, "Correct marks"), numf("unattempted_marks", -1000, 1000, "Unattempted marks"), numf("e_marks", -1000, 1000, "Option E marks"), numf("qualify_percent", 0, 100, "Qualification %")].filter(Boolean);
+  const errs = [intf("total_questions", 1, 500, "Total questions"), intf("duration_minutes", 1, 1440, "Duration (minutes)"), intf("max_submissions", 1, 10, "Submissions allowed per student"), intf("max_set_changes", 0, 10, "Set re-choose limit"), numf("max_marks", 0.01, 100000, "Maximum marks"), numf("correct_marks", 0, 1000, "Correct marks"), numf("unattempted_marks", -1000, 1000, "Unattempted marks"), numf("e_marks", -1000, 1000, "Option E marks"), numf("qualify_percent", 0, 100, "Qualification %")].filter(Boolean);
   if (errs.length) return { error: errs[0] };
   if (b.negative !== undefined) { const f = parseFraction(b.negative); if (!f) return { error: "Negative marks must be like 0.25 or 1/3" }; e.negative_num = f.num; e.negative_den = f.den; }
   if (b.has_option_e !== undefined) e.has_option_e = bool(b.has_option_e, 0);
@@ -40,7 +41,7 @@ function buildExam(b, cur) {
   if (b.export_footer !== undefined) e.export_footer = str(b.export_footer, 300);
   return { e };
 }
-const EXAM_COLS = ["name", "exam_date", "description", "instructions", "total_questions", "max_marks", "duration_minutes", "correct_marks", "negative_num", "negative_den", "unattempted_marks", "has_option_e", "e_marks", "special_rules", "qualify_percent", "qualify_basis", "result_visibility", "leaderboard_visible", "rank_policy", "verification_mode", "max_submissions", "export_show_name", "export_show_rank", "export_show_subjects", "export_footer"];
+const EXAM_COLS = ["name", "exam_date", "description", "instructions", "total_questions", "max_marks", "duration_minutes", "correct_marks", "negative_num", "negative_den", "unattempted_marks", "has_option_e", "e_marks", "special_rules", "qualify_percent", "qualify_basis", "result_visibility", "leaderboard_visible", "rank_policy", "verification_mode", "max_submissions", "max_set_changes", "export_show_name", "export_show_rank", "export_show_subjects", "export_footer"];
 
 // Per-exam options: home-page visibility + verification method (manual / auto / official).
 function parseSettings(b, cur) {
@@ -58,7 +59,7 @@ function parseSettings(b, cur) {
   if (b.verification_mode !== undefined) { x.verify_official = b.verification_mode === "official" ? 1 : 0; x.verify_portal = b.verification_mode === "portal" ? 1 : 0; }
   for (const k of ["portal_form_url", "portal_captcha_url", "portal_submit_url"]) if (s[k] !== undefined) { const l = link(s[k], "Portal " + k.replace("portal_", "").replace("_url", "") + " URL"); if (l.error) return { error: l.error }; x[k] = l.value; }
   if (s.portal_method !== undefined) x.portal_method = String(s.portal_method).toUpperCase() === "GET" ? "GET" : "POST";
-  if (s.portal_dob_format !== undefined) { const f = String(s.portal_dob_format || "DD/MM/YYYY").trim(); if (!/^[DMY\/\-. ]{8,12}$/.test(f) || !f.includes("DD") || !f.includes("MM") || !f.includes("YYYY")) return { error: "DOB format must contain DD, MM and YYYY (e.g. DD/MM/YYYY)" }; x.portal_dob_format = f; }
+  if (s.portal_dob_format !== undefined) { const f = String(s.portal_dob_format || "DD/MM/YYYY").trim(); if (!/^[DMYon\/\-. ]{8,14}$/.test(f) || !f.includes("DD") || !f.includes("YYYY") || !(f.includes("MM") || f.includes("Mon"))) return { error: "DOB format must contain DD, YYYY and MM or Mon (e.g. DD/MM/YYYY or DD-Mon-YYYY)" }; x.portal_dob_format = f; }
   for (const k of ["portal_app_field", "portal_dob_field", "portal_captcha_field"]) if (s[k] !== undefined) { const t = str(s[k], 80); if (t && !/^[\w.\-\[\]$:]{1,80}$/.test(t)) return { error: "Portal field names may contain only letters, digits and _ . - [ ] $ :" }; x[k] = t; }
   for (const k of ["portal_success_text", "portal_fail_text"]) if (s[k] !== undefined) x[k] = str(s[k], 200);
   if (s.portal_extra_fields !== undefined) { const t = String(s.portal_extra_fields || "").trim(); if (!t) x.portal_extra_fields = null; else { let o; try { o = JSON.parse(t); } catch { return { error: "Extra fields must be a JSON object" }; } if (!o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).length > 20 || Object.values(o).some((v) => typeof v !== "string" && typeof v !== "number")) return { error: "Extra fields: a JSON object of up to 20 text values" }; x.portal_extra_fields = JSON.stringify(o); } }
@@ -231,7 +232,7 @@ export async function adminRoutes(c) {
     const rows = (await DB.prepare("SELECT code,display_code,symbol,symbol_img FROM omr_series WHERE shift_id=?").bind(sh.id).all()).results;
     if (rows.some((x) => (x.display_code || x.code) === code && sameSym(x, symbol, img))) return bad("This series code with the same symbol already exists in the shift. To add another paper with the same code, give it a different symbol.", 409);
     const key = uniqueKey(code, new Set(rows.map((x) => x.code)));
-    const x = await DB.prepare("INSERT INTO omr_series(exam_id,shift_id,code,display_code,symbol,symbol_img) VALUES(?,?,?,?,?,?)").bind(sh.exam_id, sh.id, key, code, symbol, img).run();
+    const x = await DB.prepare("INSERT INTO omr_series(exam_id,shift_id,code,display_code,symbol,symbol_img,set_label) VALUES(?,?,?,?,?,?,?)").bind(sh.exam_id, sh.id, key, code, symbol, img, str(b.set_label, 30)).run();
     await c.audit(a.id, "series.create", "series", x.meta.last_row_id, { code, symbol });
     return ok({ id: x.meta.last_row_id }, 201);
   }
@@ -246,7 +247,7 @@ export async function adminRoutes(c) {
       const others = (await DB.prepare("SELECT code,display_code,symbol,symbol_img FROM omr_series WHERE shift_id=? AND id!=?").bind(cur.shift_id, id).all()).results;
       if (others.some((x) => (x.display_code || x.code) === code && sameSym(x, symbol, img))) return bad("Another paper with this code and the same symbol already exists in the shift. Use a different symbol.", 409);
       const key = (cur.display_code || cur.code) === code ? cur.code : uniqueKey(code, new Set(others.map((x) => x.code)));
-      await DB.prepare("UPDATE omr_series SET code=?,display_code=?,symbol=?,symbol_img=?,is_active=? WHERE id=?").bind(key, code, symbol ?? null, img ?? null, bool(b.is_active, 1), id).run();
+      await DB.prepare("UPDATE omr_series SET code=?,display_code=?,symbol=?,symbol_img=?,set_label=?,is_active=? WHERE id=?").bind(key, code, symbol ?? null, img ?? null, b.set_label === undefined ? cur.set_label : str(b.set_label, 30), bool(b.is_active, 1), id).run();
       await c.audit(a.id, "series.update", "series", id, { code, symbol }); return ok();
     }
     if (m === "DELETE") {
@@ -292,7 +293,7 @@ export async function adminRoutes(c) {
     const st = await DB.prepare("SELECT * FROM omr_exam_settings WHERE exam_id=?").bind(num(r[1])).first();
     if (!st || !st.verify_portal) return bad("Save the exam with verification method 4 (Official portal) first.", 409);
     const res = await portalCaptcha(DB, num(r[1]), st); if (res.error) return bad(res.error, res.status);
-    return ok({ image: res.image, hidden_fields: res.hidden_fields, cookies: res.cookies });
+    return ok({ image: res.image, hidden_fields: res.hidden_fields, cookies: res.cookies, captcha_id: res.captcha_id });
   }
 
   // ---------- FILE UPLOAD (R2) + admin file view ----------
@@ -371,8 +372,43 @@ export async function adminRoutes(c) {
     await DB.prepare("UPDATE omr_questions SET question_text=?,opt_a=?,opt_b=?,opt_c=?,opt_d=?,opt_e=?,correct=?,subject_id=?,topic_id=?,status=?,marks=?,neg_marks=? WHERE id=?").bind(t("question_text"), t("opt_a"), t("opt_b"), t("opt_c"), t("opt_d"), t("opt_e"), correct, subj, topic, status, mk, ng, qr.id).run();
     const keyChanged = correct !== qr.correct || status !== qr.status || mk !== qr.marks || ng !== qr.neg_marks;
     const ver = keyChanged ? await snapshot(qr.series_id, `edit Q${qr.qno}`) : null;
+    if (keyChanged) await refreshKeyString(DB, qr.series_id);
     await c.audit(a.id, "question.update", "question", qr.id, { series: qr.series_id, qno: qr.qno, from: qr.correct, to: correct, status });
     return ok({ key_version: ver, needs_rescore: keyChanged && await hasSubs("series_id=?", qr.series_id) });
+  }
+
+  // Apply answers (and optionally subject/topic) produced by the master-key matcher to one series in a single call.
+  r = path.match(/^\/api\/admin\/omr\/series\/(\d+)\/set-keys$/);
+  if (r && m === "POST") {
+    const sid = num(r[1]), ser = await DB.prepare("SELECT * FROM omr_series WHERE id=?").bind(sid).first(); if (!ser) return bad("Series not found", 404);
+    const b = await c.body(2 * 1048576) || {}; if (!Array.isArray(b.items) || !b.items.length || b.items.length > 500) return bad("items: 1-500 entries of {qno, correct, subject_id, topic_id}");
+    const subs = new Set((await DB.prepare("SELECT id FROM omr_subjects WHERE exam_id=?").bind(ser.exam_id).all()).results.map((x) => x.id));
+    const items = [];
+    for (const it of b.items) {
+      const qno = Number(it.qno); if (!Number.isInteger(qno) || qno < 1) return bad("Invalid question number");
+      const correct = it.correct === undefined || it.correct === null || it.correct === "" ? null : String(it.correct).toUpperCase().replace(/\s+/g, "");
+      if (correct && !correct.split(",").every((x) => ["A", "B", "C", "D"].includes(x))) return bad(`Q${qno}: invalid answer "${it.correct}"`);
+      const subject_id = it.subject_id == null ? null : Number(it.subject_id); if (subject_id !== null && !subs.has(subject_id)) return bad(`Q${qno}: invalid subject`);
+      items.push({ qno, correct, subject_id, topic_id: it.topic_id == null ? null : Number(it.topic_id) });
+    }
+    const J = JSON.stringify(items);
+    const f = (col) => `COALESCE((SELECT json_extract(j.value,'$.${col}') FROM json_each(?) j WHERE json_extract(j.value,'$.qno')=omr_questions.qno),${col})`;
+    const res = await DB.prepare(`UPDATE omr_questions SET correct=${f("correct")},subject_id=${f("subject_id")},topic_id=${f("topic_id")} WHERE series_id=? AND qno IN (SELECT json_extract(value,'$.qno') FROM json_each(?))`).bind(J, J, J, sid, J).run();
+    const nv = await snapshot(sid, str(b.source, 60) || "master-key match");
+    await refreshKeyString(DB, sid);
+    await c.audit(a.id, "key.setkeys", "series", sid, { items: items.length, updated: res.meta.changes, version: nv, source: b.source });
+    return ok({ updated: res.meta.changes, key_version: nv, needs_rescore: await hasSubs("series_id=?", sid) });
+  }
+  // Admin debugging: run a REAL portal lookup once and see exactly what the portal answered (to tune success text / detail patterns).
+  r = path.match(/^\/api\/admin\/omr\/exams\/(\d+)\/portal-trial$/);
+  if (r && m === "POST") {
+    const st = await DB.prepare("SELECT * FROM omr_exam_settings WHERE exam_id=?").bind(num(r[1])).first();
+    if (!st || !st.verify_portal) return bad("Save the exam with verification method 4 first.", 409);
+    const b = await c.body() || {}; if (!b.application_no || !/^\d{4}-\d{2}-\d{2}$/.test(String(b.dob || ""))) return bad("application_no and dob (YYYY-MM-DD) required");
+    const res = await portalVerify(DB, num(r[1]), st, { application_no: String(b.application_no).trim(), dob: b.dob, captcha_id: b.captcha_id, captcha_text: b.captcha_text, debug: true });
+    if (res.error) return bad(res.error, res.status);
+    await c.audit(a.id, "portal.trial", "exam", r[1], { ok: res.ok });
+    return ok({ accepted: res.ok, ...res.debug });
   }
 
   r = path.match(/^\/api\/admin\/omr\/series\/(\d+)\/import$/);
@@ -381,7 +417,7 @@ export async function adminRoutes(c) {
     const e = await c.getExam(ser.exam_id), b = await c.body(3 * 1048576); if (!b) return bad("Invalid or too large request");
     const p = parseKeyFile(b.format, b.data); if (p.error) return bad(p.error);
     const subs = (await DB.prepare("SELECT name FROM omr_subjects WHERE exam_id=?").bind(e.id).all()).results.map((x) => x.name.toLowerCase());
-    const v = validateRows(p.rows, { total_questions: e.total_questions, series_code: ser.display_code || ser.code, subjects: new Set(subs), create_subjects: b.create_subjects !== false });
+    const v = validateRows(p.rows, { total_questions: e.total_questions, series_code: ser.display_code || ser.code, subjects: new Set(subs), create_subjects: b.create_subjects !== false, keyless: b.keyless === true });
     const hasSub = await hasSubs("series_id=?", sid);
     const existing = (await DB.prepare("SELECT qno FROM omr_questions WHERE series_id=?").bind(sid).all()).results.map((x) => x.qno);
     if (hasSub && !v.errors.length) {
@@ -402,6 +438,7 @@ export async function adminRoutes(c) {
     st.push(DB.prepare("INSERT INTO omr_questions(series_id,qno,seq,question_text,opt_a,opt_b,opt_c,opt_d,opt_e,correct,subject_id,topic_id,status,marks,neg_marks) " + SEL + " ON CONFLICT(series_id,qno) DO UPDATE SET question_text=excluded.question_text,opt_a=excluded.opt_a,opt_b=excluded.opt_b,opt_c=excluded.opt_c,opt_d=excluded.opt_d,opt_e=excluded.opt_e,correct=excluded.correct,subject_id=excluded.subject_id,topic_id=excluded.topic_id,status=excluded.status,marks=excluded.marks,neg_marks=excluded.neg_marks").bind(sid, e.id, e.id, J));
     await DB.batch(st);
     const nv = existing.length ? await snapshot(sid, "import " + b.format) : (await DB.prepare("INSERT INTO omr_key_versions(series_id,version,source,snapshot,created_by) VALUES(?,?,?,?,?)").bind(sid, ser.key_version, "import " + b.format, JSON.stringify(v.questions.map((x) => ({ qno: x.qno, correct: x.correct, status: x.status, subject: x.subject }))), a.id).run(), ser.key_version);
+    await refreshKeyString(DB, sid);
     await c.audit(a.id, "key.import", "series", sid, { rows: v.questions.length, format: b.format, version: nv });
     return ok({ imported: v.questions.length, key_version: nv, needs_rescore: hasSub, warnings: v.warnings });
   }
