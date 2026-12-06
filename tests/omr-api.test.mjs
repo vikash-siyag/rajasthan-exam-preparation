@@ -157,7 +157,7 @@ test("paper selection: preview only for the exact series; confirmation required;
   const pv = await call("GET", `/api/omr/preview/${se1}`, undefined, S1); assert.equal(pv.status, 200); assert.equal(pv.headers.get("Content-Type"), "image/png");
   assert.equal((await call("GET", `/api/omr/preview/${se2}`, undefined, S1)).status, 404); // no preview for K201
   assert.equal((await call("GET", `/api/omr/preview/${se1}`, undefined, S4)).status, 404); // S4 not approved
-  assert.equal((await S(S1, "GET", `/exams/${exam}/sheet`)).status, 409); // not confirmed yet
+  const gen = (await S(S1, "GET", `/exams/${exam}/sheet`)).body; assert.equal(gen.series, null); assert.equal(gen.set_known, false); assert.equal(gen.questions.length, 10); assert.equal(gen.questions[0].text, null); // generic bubble sheet until the set is known
   assert.equal((await S(S1, "POST", `/exams/${exam}/confirm-paper`, { confirmed: true, shift_id: sh2, series_id: se1 })).status, 400); // series not in shift
   assert.equal((await S(S1, "POST", `/exams/${exam}/confirm-paper`, { confirmed: true, shift_id: sh1, series_id: se1 })).body.confirmed, true);
 });
@@ -514,7 +514,7 @@ test("no login needed: public exam list, application number + DOB gives a sessio
   const back = await pub("POST", `/exams/${ex4}/verify`, vbody(9001)); assert.equal(back.body.returning, true); T4b = back.body.token; assert.notEqual(T4b, T4);
   assert.equal((await pub("POST", `/exams/${ex4}/verify`, vbody(9001, { dob: "1999-12-31" }))).status, 403);
   assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_verifications WHERE exam_id=?").get(ex4).c, 1);
-  assert.equal((await pub("GET", `/exams/${ex4}/sheet`, undefined, T4b)).status, 409); // session works; paper not confirmed yet
+  assert.equal((await pub("GET", `/exams/${ex4}/sheet`, undefined, T4b)).body.set_known, false); // session works; generic bubble sheet
 });
 
 test("students get N submissions (default 3): edit, re-score, lock after the last, safe retries", async () => {
@@ -608,4 +608,111 @@ test("verification method 4: official portal captcha relay (student solves the c
     globalThis.fetch = async (url, init) => { if (String(url).startsWith("https://portal.example")) throw new Error("down"); return realFetch(url, init); };
     assert.equal((await pub("POST", `/exams/${id}/captcha`, {})).status, 502);
   } finally { globalThis.fetch = realFetch; }
+});
+
+// ======================= phase 4: auto-detect set, set changes, master->sets keys, live data, ranks, portal trial =======================
+async function threeSets(name, extra = {}) {
+  const id = (await A("POST", "/exams", { name, total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", has_option_e: true, verification_mode: "auto", max_submissions: 3, max_set_changes: 2, result_visibility: "full", ...extra })).body.id;
+  const sh = (await A("POST", `/exams/${id}/shifts`, { name: "Shift A" })).body.id, sh2 = (await A("POST", `/exams/${id}/shifts`, { name: "Shift B" })).body.id;
+  const keys = [KEY1, KEY2, ["A", "A", "A", "A", "A", "A", "A", "A", "A", "A"]], ses = [];
+  for (let i = 0; i < 3; i++) {
+    const se = (await A("POST", `/shifts/${i < 2 ? sh : sh2}/series`, { code: "Z" + (i + 1), symbol: ["●", "▲", "■"][i], set_label: "Set 0" + (i + 1) })).body.id; ses.push(se);
+    assert.equal((await A("POST", `/series/${se}/import`, { format: "csv", data: csv("Z" + (i + 1), keys[i], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), commit: true })).status, 200);
+  }
+  assert.equal((await A("PUT", `/exams/${id}/status`, { status: "open" })).status, 200);
+  return { id, sh, sh2, ses };
+}
+
+test("automatic set detection: the best-matching shift+series is chosen from the answers alone", async () => {
+  TEST_IP = "7.7.7.1";
+  const { id, ses, sh } = await threeSets("Detect");
+  assert.ok(JSON.parse(db.raw.prepare("SELECT key_string k FROM omr_series WHERE id=?").get(ses[1]).k)[0] === "D"); // key cache filled on import
+  const tok = (await pub("POST", `/exams/${id}/verify`, vbody(9300))).body.token;
+  const save = (ans, key) => pub("POST", `/exams/${id}/submit`, { answers: ans, confirmed: true, idempotency_key: key }, tok); // NO series chosen
+  const r = await save(answersOf(KEY2), "det1-" + "a".repeat(20)); assert.equal(r.status, 201);
+  assert.equal(r.body.detection.confident, true); assert.equal(r.body.submission.set_source, "auto"); assert.equal(r.body.submission.series_id, ses[1]);
+  const res = (await pub("GET", `/exams/${id}/result`, undefined, tok)).body;
+  assert.equal(res.series.code, "Z2"); assert.equal(res.series.set_label, "Set 02"); assert.equal(res.summary.correct, 10); assert.equal(res.set.changes_left, 2);
+  assert.deepEqual([res.shift_info.no, res.shift_info.of], [1, 2]); assert.equal(res.breakdown.correct_each, 2); assert.equal(res.breakdown.qualify_marks, 8);
+  assert.deepEqual(res.saves.map((x) => [x.attempt_no, x.answered, x.changed]), [[1, 10, 10]]);
+  // re-save with other answers: auto mode re-detects (Z1 now matches best)
+  await pub("POST", `/exams/${id}/edit-start`, {}, tok);
+  const r2 = await save(answersOf(KEY1), "det2-" + "b".repeat(20)); assert.equal(r2.body.submission.series_id, ses[0]); assert.equal(r2.body.detection.confident, true);
+  assert.deepEqual((await pub("GET", `/exams/${id}/result`, undefined, tok)).body.saves.map((x) => [x.attempt_no, x.answered, x.changed]), [[1, 10, 10], [2, 10, 10]]);
+  // too few answers => not confident, but still returns a best guess the student can change
+  const tok2 = (await pub("POST", `/exams/${id}/verify`, vbody(9301))).body.token;
+  const r3 = await pub("POST", `/exams/${id}/submit`, { answers: { 1: "A" }, confirmed: true, idempotency_key: "det3-" + "c".repeat(20) }, tok2); assert.equal(r3.body.detection.confident, false);
+});
+
+test("'Not your set? Choose your own': re-score on another shift/series, limited by max_set_changes", async () => {
+  TEST_IP = "7.7.7.2";
+  const { id, ses, sh2 } = await threeSets("SetChange");
+  const tok = (await pub("POST", `/exams/${id}/verify`, vbody(9310))).body.token;
+  const r = await pub("POST", `/exams/${id}/submit`, { answers: answersOf(KEY2), confirmed: true, idempotency_key: "sc1-" + "a".repeat(20) }, tok); assert.equal(r.body.submission.series_id, ses[1]);
+  const sid = r.body.submission.id, ch = (series_id) => pub("POST", `/exams/${id}/change-set`, { series_id }, tok);
+  assert.equal((await ch(ses[1])).status, 400); // already current
+  const c1 = await ch(ses[2]); assert.equal(c1.status, 200); assert.equal(c1.body.set_changes_left, 1);
+  const row = db.raw.prepare("SELECT * FROM omr_submissions WHERE id=?").get(sid); assert.deepEqual([row.series_id, row.shift_id, row.set_source, row.set_changes], [ses[2], sh2, "manual", 1]);
+  assert.equal(row.correct_count, 2); // KEY2 vs all-A key: positions 4 and 8 match
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_answers WHERE submission_id=?").get(sid).c, 10);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_answers WHERE submission_id=? AND result='correct'").get(sid).c, 2);
+  assert.equal((await ch(ses[0])).status, 200); assert.equal((await ch(ses[1])).status, 409); // limit of 2 reached
+  assert.equal((await pub("POST", `/exams/${id}/edit-start`, {}, tok)).status, 200);
+  const r2 = await pub("POST", `/exams/${id}/submit`, { answers: answersOf(KEY1), confirmed: true, idempotency_key: "sc2-" + "b".repeat(20) }, tok); assert.equal(r2.body.submission.series_id, ses[0]); // manual choice is kept on re-save
+  assert.equal(r2.body.submission.set_source, "manual");
+});
+
+test("master key -> other sets: keyless import of the other papers, then set-keys; publish gate follows", async () => {
+  const id = (await A("POST", "/exams", { name: "Master", total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", verification_mode: "auto" })).body.id;
+  const sh = (await A("POST", `/exams/${id}/shifts`, { name: "S" })).body.id;
+  const m1 = (await A("POST", `/shifts/${sh}/series`, { code: "M1", symbol: "★" })).body.id, m2 = (await A("POST", `/shifts/${sh}/series`, { code: "M2", symbol: "☆" })).body.id;
+  assert.equal((await A("POST", `/series/${m1}/import`, { format: "csv", data: csv("M1", KEY1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), commit: true })).status, 200);
+  const paper2 = "qno,series_code,question,option_a,option_b,option_c,option_d\n" + [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((q, i) => `${i + 1},M2,"Q${q} text of M1",d${q},c${q},b${q},a${q}`).join("\n"); // same questions, reversed options, other order
+  assert.equal((await A("POST", `/series/${m2}/import`, { format: "csv", data: paper2, commit: true })).status, 422); // normal import still demands keys + subjects
+  const ok = await A("POST", `/series/${m2}/import`, { format: "csv", data: paper2, commit: true, keyless: true }); assert.equal(ok.status, 200);
+  assert.ok((await A("GET", `/exams/${id}/validate`)).body.errors.some((x) => /answer key missing/.test(x)));
+  const items = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((q, i) => ({ qno: i + 1, correct: ({ A: "D", B: "C", C: "B", D: "A" })[KEY1[q - 1]] })); // option order reversed => letter flips
+  const subj = db.raw.prepare("SELECT id FROM omr_subjects WHERE exam_id=? AND name='Rajasthan GK'").get(id).id, rs = db.raw.prepare("SELECT id FROM omr_subjects WHERE exam_id=? AND name='Reasoning'").get(id).id;
+  assert.equal((await A("POST", `/series/${m2}/set-keys`, { items: [{ qno: 1, correct: "Z" }] })).status, 400);
+  assert.equal((await A("POST", `/series/${m2}/set-keys`, { items: [{ qno: 1, correct: "A", subject_id: 99999 }] })).status, 400);
+  const sk = await A("POST", `/series/${m2}/set-keys`, { items: items.map((x, i) => ({ ...x, subject_id: [10, 9, 8, 7, 6, 5, 4, 3, 2, 1][i] <= 5 ? subj : rs })), source: "master M1" });
+  assert.equal(sk.status, 200); assert.equal(sk.body.updated, 10);
+  const v = (await A("GET", `/exams/${id}/validate`)).body; assert.deepEqual(v.errors, []);
+  assert.equal(JSON.parse(db.raw.prepare("SELECT key_string k FROM omr_series WHERE id=?").get(m2).k).length, 10);
+  assert.equal((await A("GET", `/series/${m2}/questions`)).body.versions[0].source, "master M1");
+});
+
+test("live data + category/gender ranks", async () => {
+  TEST_IP = "7.7.7.3";
+  const { id, ses } = await threeSets("Live");
+  const mk = async (n, cat, gen, ans) => { const tok = (await pub("POST", `/exams/${id}/verify`, vbody(n))).body.token; db.raw.prepare("UPDATE omr_verifications SET category=?,gender=?,father_name='F' WHERE exam_id=? AND app_last4=?").run(cat, gen, id, String(n).slice(-4)); await pub("POST", `/exams/${id}/submit`, { answers: ans, confirmed: true, idempotency_key: "lv" + n + "x".repeat(20) }, tok); return tok; };
+  const t1 = await mk(9401, "OBC", "MALE", answersOf(KEY2)), t2 = await mk(9402, "OBC", "FEMALE", { ...answersOf(KEY2), 1: "A" }), t3 = await mk(9403, "SC", "MALE", { 1: "D" });
+  const live = (await pub("GET", `/exams/${id}/live`)).body; assert.equal(live.sheets, 3); assert.equal(live.signed_in, 3); assert.equal(live.gender.male, 2); assert.equal(live.gender.female, 1);
+  assert.deepEqual(live.categories.map((x) => [x.name, x.n]), [["OBC", 2], ["SC", 1]]); assert.equal(live.shifts.length, 2); assert.equal(live.shifts[0].n + live.shifts[1].n, 3);
+  assert.ok(!JSON.stringify(live).includes("hash"));
+  const r2 = (await pub("GET", `/exams/${id}/result`, undefined, t2)).body.ranks;
+  assert.deepEqual([r2.overall.rank, r2.category.rank, r2.category.participants, r2.gender.rank, r2.gender.participants, r2.category_gender.rank, r2.category_gender.participants], [2, 2, 2, 1, 1, 1, 1]);
+  const r3 = (await pub("GET", `/exams/${id}/result`, undefined, t3)).body.ranks; assert.deepEqual([r3.overall.rank, r3.category.rank, r3.gender.rank], [3, 1, 2]);
+});
+
+test("portal: DD-Mon-YYYY date format, trial shows the raw reply, 'HTTP 200' alone never verifies", async () => {
+  TEST_IP = "7.7.7.4";
+  const cfg = { portal_form_url: "https://portal.example/form", portal_captcha_url: "https://portal.example/captchaservlet", portal_submit_url: "https://portal.example/postdetailgetadmitcardservlet", portal_app_field: "applicationNo", portal_dob_field: "userDOB", portal_captcha_field: "txtCaptcha", portal_dob_format: "DD-Mon-YYYY", portal_extra_fields: '{"admitCardFor":"P","rect_id":"4537","candiFirstName":""}' };
+  assert.equal((await A("POST", "/exams", { name: "Fmt", total_questions: 1, max_marks: 2, correct_marks: 2, negative: "0", verification_mode: "portal", settings: { ...cfg, portal_dob_format: "DD/XX/YYYY" } })).status, 400);
+  const id = (await A("POST", "/exams", { name: "Rssb preset", total_questions: 1, max_marks: 2, correct_marks: 2, negative: "0", verification_mode: "portal", settings: cfg })).body.id; db.raw.prepare("UPDATE omr_exams SET status='open' WHERE id=?").run(id);
+  const real = globalThis.fetch; let body = "";
+  globalThis.fetch = async (url, init = {}) => { const u = String(url); if (!u.startsWith("https://portal.example")) return real(url, init);
+    if (u.endsWith("/form")) return new Response("<html></html>", { headers: [["content-type", "text/html"], ["set-cookie", "BSSMSR=1; Path=/"]] });
+    if (u.endsWith("/captchaservlet")) return new Response(Buffer.from("89504e470d0a1a0a00", "hex"), { headers: { "content-type": "image/png" } });
+    body = String(init.body); return new Response("<html><div class=err>Invalid Captcha</div> hello</html>", { headers: { "content-type": "text/html" } }); };
+  try {
+    const cap = (await pub("POST", `/exams/${id}/captcha`, {})).body;
+    // no success text and no readable name => refused even though the portal answered 200
+    assert.equal((await pub("POST", `/exams/${id}/verify`, { application_no: "202653208551", dob: "2002-01-19", consent: true, captcha_id: cap.captcha_id, captcha_text: "665366" })).status, 422);
+    assert.match(body, /userDOB=19-Jan-2002/); assert.match(body, /applicationNo=202653208551/); assert.match(body, /txtCaptcha=665366/); assert.match(body, /rect_id=4537/);
+    const cap2 = (await pub("POST", `/exams/${id}/captcha`, {})).body;
+    const trial = await A("POST", `/exams/${id}/portal-trial`, { application_no: "202653208551", dob: "2002-01-19", captcha_id: cap2.captcha_id, captcha_text: "1" });
+    assert.equal(trial.status, 200); assert.equal(trial.body.accepted, false); assert.match(trial.body.text_preview, /Invalid Captcha hello/); assert.equal(trial.body.status, 200);
+    assert.equal((await call("POST", `/api/admin/omr/exams/${id}/portal-trial`, { application_no: "x", dob: "2002-01-19" }, S1)).status, 401);
+  } finally { globalThis.fetch = real; }
 });
