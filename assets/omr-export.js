@@ -104,6 +104,42 @@
     return out;
   }
 
+  // OMR-sheet style analysis picture: student's bubbles + answer key (green right / red wrong / blue E or blank).
+  async function renderAnalysis(data, answers) {
+    if (root.document && root.document.fonts) { try { await Promise.all([root.document.fonts.load("600 24px Hind"), root.document.fonts.load("700 24px Rajdhani")]); } catch (e) {} }
+    var A = answers.slice().sort(function (a, b) { return a.qno - b.qno; }), n = A.length, cols = 4, per = Math.ceil(n / cols), W = 1400, pad = 36, gap = 14, colW = (W - 2 * pad - (cols - 1) * gap) / cols, rowH = 40, top = 300;
+    var opts = data.exam && data.exam.marking && data.exam.marking.has_option_e ? ["A", "B", "C", "D", "E"] : ["A", "B", "C", "D"];
+    var cv = document.createElement("canvas"); cv.width = W; cv.height = top + per * rowH + 150; var g = cv.getContext("2d");
+    var INK = "#1C2541", MAR = "#8E2A3B", GOLD = "#C89B3C", SOFT = "#4A5378", BL = "#1e3a8a", OKC = "#059669", BADC = "#dc2626", BLU = "#2563eb";
+    g.fillStyle = "#FBF8F0"; g.fillRect(0, 0, W, cv.height);
+    g.fillStyle = MAR; g.fillRect(0, 0, W, 120); g.fillStyle = GOLD; g.fillRect(0, 120, W, 8);
+    g.textBaseline = "alphabetic"; g.fillStyle = "#fff"; g.font = "700 40px Rajdhani, Hind, sans-serif"; g.textAlign = "left"; g.fillText(SITE, pad, 60);
+    g.font = "400 22px Hind, sans-serif"; g.fillStyle = "#E8DCC4"; g.fillText(URLTXT.replace("https://", ""), pad, 98);
+    g.textAlign = "right"; g.fillStyle = GOLD; g.font = "700 24px Rajdhani, Hind, sans-serif"; g.fillText("OMR ANSWER ANALYSIS · PREDICTED (UNOFFICIAL)", W - pad, 98);
+    var S = data.summary, sc = data.series || {}, y = 180;
+    g.textAlign = "left"; g.fillStyle = INK; g.font = "700 34px Rajdhani, Hind, sans-serif"; g.fillText(String(data.exam.name).slice(0, 70), pad, y);
+    g.font = "400 24px Hind, sans-serif"; g.fillStyle = SOFT; y += 40;
+    g.fillText([data.student_name, data.shift, (sc.set_label ? sc.set_label + " · " : "") + "Series " + (sc.code || "") + (sc.symbol ? " " + sc.symbol : ""), "ID " + data.submission_id].filter(Boolean).join("   ·   "), pad, y);
+    y += 44; g.font = "700 28px Rajdhani, Hind, sans-serif"; g.fillStyle = MAR;
+    g.fillText("Raw marks " + (Math.round(S.raw_score * 10000) / 10000) + " / " + S.max_marks + "   ·   Correct " + S.correct + "   Wrong " + S.wrong + "   E " + S.option_e + "   Blank " + S.unattempted, pad, y);
+    function dot(x, yy, r, fill, stroke, letter, tc) { g.beginPath(); g.arc(x, yy, r, 0, Math.PI * 2); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); } g.fillStyle = tc; g.font = "700 " + Math.round(r * 1.05) + "px Rajdhani, Hind, sans-serif"; g.textAlign = "center"; g.fillText(letter, x, yy + r * 0.38); }
+    for (var c = 0; c < cols; c++) {
+      var x0 = pad + c * (colW + gap), ty = top - 36;
+      g.fillStyle = "#dbeafe"; g.fillRect(x0, ty, colW, 30); g.strokeStyle = "#93c5fd"; g.lineWidth = 1.5; g.strokeRect(x0, ty, colW, per * rowH + 30);
+      g.fillStyle = BL; g.font = "700 15px Rajdhani, Hind, sans-serif"; g.textAlign = "left"; g.fillText("Q.No.", x0 + 8, ty + 21); g.textAlign = "center"; g.fillText("ANSWER", x0 + 150, ty + 21); g.textAlign = "right"; g.fillText("KEY", x0 + colW - 12, ty + 21);
+      A.slice(c * per, (c + 1) * per).forEach(function (a, i) {
+        var yy = top + i * rowH; if (i % 2) { g.fillStyle = "#eff6ff"; g.fillRect(x0 + 1, yy - 1, colW - 2, rowH); }
+        g.fillStyle = INK; g.font = "700 20px Rajdhani, Hind, sans-serif"; g.textAlign = "right"; g.fillText(String(a.qno), x0 + 42, yy + 25);
+        opts.forEach(function (o, k) { var on = a.selected === o; dot(x0 + 68 + k * 30, yy + 19, 11, on ? "#0f172a" : null, BL, o, on ? "#fff" : BL); });
+        var col2 = a.result === "correct" ? OKC : a.result === "wrong" ? BADC : BLU; dot(x0 + colW - 24, yy + 19, 14, col2, null, a.correct || "–", "#fff");
+      });
+    }
+    var fy = top + per * rowH + 50; g.textAlign = "left"; g.font = "600 20px Hind, sans-serif";
+    g.fillStyle = OKC; g.fillText("● right", pad, fy); g.fillStyle = BADC; g.fillText("● wrong", pad + 120, fy); g.fillStyle = BLU; g.fillText("● E / blank", pad + 250, fy);
+    g.fillStyle = SOFT; g.font = "400 20px Hind, sans-serif"; g.fillText("Predicted / unofficial analysis from the answers you entered. Not an official RSSB result.   Generated " + new Date().toLocaleString("en-IN"), pad, fy + 40);
+    return cv;
+  }
+
   function toJPEG(canvas) { return new Promise(function (res, rej) { canvas.toBlob(function (b) { b ? res(b) : rej(new Error("JPG export failed")); }, "image/jpeg", 0.92); }); }
   function toPDF(canvas, title) {
     var W = canvas.width, pageH = Math.floor(W * 1.4142), pages = [];
@@ -116,6 +152,6 @@
   }
   function save(blob, name) { var a = document.createElement("a"), u = URL.createObjectURL(blob); a.href = u; a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(u); a.remove(); }, 1500); }
 
-  var api = { buildPDF: buildPDF, renderCard: renderCard, toJPEG: toJPEG, toPDF: toPDF, save: save };
+  var api = { buildPDF: buildPDF, renderCard: renderCard, renderAnalysis: renderAnalysis, toJPEG: toJPEG, toPDF: toPDF, save: save };
   root.REPExport = api; if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
