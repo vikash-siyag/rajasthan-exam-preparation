@@ -5,6 +5,7 @@ import { parseKeyFile, validateRows } from "./omr-import.js";
 import { readUpload, now, num, isLink, normalizeLink } from "./omr.js";
 import { portalCaptcha, portalVerify } from "./omr-portal.js";
 import { refreshKeyString } from "./omr-keys.js";
+import { RSSB_PRESET } from "./omr-presets.js";
 
 const SCORING = ["total_questions", "max_marks", "correct_marks", "negative_num", "negative_den", "unattempted_marks", "has_option_e", "e_marks", "special_rules", "qualify_percent", "qualify_basis"];
 const exprOf = (e) => (e.negative_den === 1 ? String(e.negative_num) : `${e.negative_num}/${e.negative_den}`);
@@ -12,6 +13,7 @@ const withExpr = (e) => (e ? { ...e, negative_expr: exprOf(e), special_rules: e.
 const oneOf = (v, list, d) => (list.includes(v) ? v : d);
 const bool = (v, d) => (v === undefined ? d : v === true || v === 1 || v === "1" ? 1 : 0);
 const str = (v, max) => { const s = String(v ?? "").trim(); return s ? s.slice(0, max) : null; };
+const timeOk = (t) => !t || /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
 const dateOk = (s) => !s || (/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(+new Date(s + "T00:00:00Z")));
 
 // Merge body onto existing exam row and validate EVERYTHING (marking rules are never hardcoded).
@@ -45,7 +47,7 @@ const EXAM_COLS = ["name", "exam_date", "description", "instructions", "total_qu
 
 // Per-exam options: home-page visibility + verification method (manual / auto / official).
 function parseSettings(b, cur) {
-  const x = { show_on_home: 0, home_title: null, verify_official: 0, official_url: null, verify_api_url: null, verify_api_method: "POST", verify_success_field: null, verify_success_value: null, verify_name_field: null, verify_portal: 0, portal_form_url: null, portal_captcha_url: null, portal_submit_url: null, portal_method: "POST", portal_app_field: null, portal_dob_field: null, portal_captcha_field: null, portal_dob_format: "DD/MM/YYYY", portal_extra_fields: null, portal_success_text: null, portal_fail_text: null, portal_parse: null, ...(cur || {}) };
+  const x = { roll_sets: null, roll_base: null, show_on_home: 0, home_title: null, verify_official: 0, official_url: null, verify_api_url: null, verify_api_method: "POST", verify_success_field: null, verify_success_value: null, verify_name_field: null, verify_portal: 0, portal_form_url: null, portal_captcha_url: null, portal_submit_url: null, portal_method: "POST", portal_app_field: null, portal_dob_field: null, portal_captcha_field: null, portal_dob_format: "DD/MM/YYYY", portal_extra_fields: null, portal_success_text: null, portal_fail_text: null, portal_parse: null, ...(cur || {}) };
   const s = b.settings || {};
   const link = (v, label) => {
     const t = String(v ?? "").trim(); if (!t) return { value: null };
@@ -63,7 +65,8 @@ function parseSettings(b, cur) {
   for (const k of ["portal_app_field", "portal_dob_field", "portal_captcha_field"]) if (s[k] !== undefined) { const t = str(s[k], 80); if (t && !/^[\w.\-\[\]$:]{1,80}$/.test(t)) return { error: "Portal field names may contain only letters, digits and _ . - [ ] $ :" }; x[k] = t; }
   for (const k of ["portal_success_text", "portal_fail_text"]) if (s[k] !== undefined) x[k] = str(s[k], 200);
   if (s.portal_extra_fields !== undefined) { const t = String(s.portal_extra_fields || "").trim(); if (!t) x.portal_extra_fields = null; else { let o; try { o = JSON.parse(t); } catch { return { error: "Extra fields must be a JSON object" }; } if (!o || typeof o !== "object" || Array.isArray(o) || Object.keys(o).length > 20 || Object.values(o).some((v) => typeof v !== "string" && typeof v !== "number")) return { error: "Extra fields: a JSON object of up to 20 text values" }; x.portal_extra_fields = JSON.stringify(o); } }
-  if (s.portal_parse !== undefined) { const t = String(s.portal_parse || "").trim(); if (!t) x.portal_parse = null; else { let o; try { o = JSON.parse(t); } catch { return { error: "Details patterns must be a JSON object" }; } if (!o || typeof o !== "object" || Array.isArray(o)) return { error: "Details patterns must be a JSON object" }; for (const [k, v] of Object.entries(o)) { if (!["name", "father_name", "roll_no", "gender", "category", "exam_title"].includes(k)) return { error: "Unknown details field: " + k }; try { new RegExp(v, "i"); } catch { return { error: "Invalid pattern for " + k } } } x.portal_parse = JSON.stringify(o); } }
+  if (s.portal_parse !== undefined) { const t = String(s.portal_parse || "").trim(); if (!t) x.portal_parse = null; else { let o; try { o = JSON.parse(t); } catch { return { error: "Details patterns must be a JSON object" }; } if (!o || typeof o !== "object" || Array.isArray(o)) return { error: "Details patterns must be a JSON object" }; for (const [k, v] of Object.entries(o)) { if (!["name", "father_name", "roll_no", "gender", "category", "exam_title", "exam_date", "exam_time"].includes(k)) return { error: "Unknown details field: " + k }; try { new RegExp(v, "i"); } catch { return { error: "Invalid pattern for " + k } } } x.portal_parse = JSON.stringify(o); } }
+  for (const k of ["roll_sets", "roll_base"]) if (s[k] !== undefined) { const t = s[k] === "" || s[k] === null ? null : Number(s[k]); if (t !== null && !Number.isInteger(t)) return { error: "Roll-number rule values must be whole numbers" }; if (k === "roll_sets" && t !== null && (t < 2 || t > 100)) return { error: "Sets per shift must be 2-100" }; x[k] = t; }
   if (x.verify_portal && (!x.portal_submit_url || !x.portal_app_field || !x.portal_dob_field)) return { error: "Portal verification needs the submit URL and the application-number and date-of-birth field names" };
   if (x.verify_portal && x.portal_captcha_url && !x.portal_captcha_field) return { error: "Portal captcha URL is set, so the captcha field name is required" };
   for (const k of ["official_url", "verify_api_url"]) if (s[k] !== undefined) { const l = link(s[k], k === "official_url" ? "Official admit-card page link" : "Verification API URL"); if (l.error) return { error: l.error }; x[k] = l.value; }
@@ -75,7 +78,7 @@ function parseSettings(b, cur) {
 async function writeSettingsImpl(DB, id, x) {
   await DB.prepare(`INSERT INTO omr_exam_settings(exam_id,${SET_COLS.join(",")}) VALUES(?,${SET_COLS.map(() => "?").join(",")}) ON CONFLICT(exam_id) DO UPDATE SET ${SET_COLS.map((k) => k + "=excluded." + k).join(",")}`).bind(id, ...SET_COLS.map((k) => x[k] ?? null)).run();
 }
-const SET_COLS = ["show_on_home", "home_title", "verify_portal", "portal_form_url", "portal_captcha_url", "portal_submit_url", "portal_method", "portal_app_field", "portal_dob_field", "portal_captcha_field", "portal_dob_format", "portal_extra_fields", "portal_success_text", "portal_fail_text", "portal_parse", "verify_official", "official_url", "verify_api_url", "verify_api_method", "verify_success_field", "verify_success_value", "verify_name_field"];
+const SET_COLS = ["roll_sets", "roll_base", "show_on_home", "home_title", "verify_portal", "portal_form_url", "portal_captcha_url", "portal_submit_url", "portal_method", "portal_app_field", "portal_dob_field", "portal_captcha_field", "portal_dob_format", "portal_extra_fields", "portal_success_text", "portal_fail_text", "portal_parse", "verify_official", "official_url", "verify_api_url", "verify_api_method", "verify_success_field", "verify_success_value", "verify_name_field"];
 
 // Symbol = typed/pasted text and/or a small image (PNG/JPG/WEBP/SVG as data URL). Same code + different symbol = different paper.
 function symOf(b) {
@@ -146,7 +149,7 @@ export async function adminRoutes(c) {
   if (r) {
     const id = num(r[1]), cur = await c.getExam(id); if (!cur) return bad("Exam not found", 404);
     if (m === "GET") {
-      const shifts = (await DB.prepare("SELECT * FROM omr_shifts WHERE exam_id=? ORDER BY sort_order,id").bind(id).all()).results;
+      const shifts = (await DB.prepare("SELECT * FROM omr_shifts WHERE exam_id=? ORDER BY COALESCE(shift_date,''),COALESCE(start_time,''),sort_order,id").bind(id).all()).results;
       const series = (await DB.prepare("SELECT s.*,(SELECT COUNT(*) FROM omr_questions q WHERE q.series_id=s.id) questions,(SELECT COUNT(*) FROM omr_questions q WHERE q.series_id=s.id AND (q.correct IS NOT NULL OR q.status!='active')) keyed,(SELECT COUNT(*) FROM omr_submissions x WHERE x.series_id=s.id) submissions FROM omr_series s WHERE s.exam_id=? ORDER BY COALESCE(s.display_code,s.code),s.id").bind(id).all()).results.map((x) => ({ ...x, code: x.display_code || x.code }));
       const subjects = (await DB.prepare("SELECT * FROM omr_subjects WHERE exam_id=? ORDER BY sort_order,id").bind(id).all()).results;
       const topics = (await DB.prepare("SELECT t.* FROM omr_topics t JOIN omr_subjects s ON s.id=t.subject_id WHERE s.exam_id=? ORDER BY t.id").bind(id).all()).results;
@@ -193,16 +196,16 @@ export async function adminRoutes(c) {
   if (r && m === "POST") {
     const b = await c.body() || {}, name = str(b.name, 80); if (!name) return bad("Shift name required");
     if (!(await c.getExam(num(r[1])))) return bad("Exam not found", 404);
-    if (!dateOk(b.shift_date)) return bad("Shift date must be YYYY-MM-DD");
-    try { const x = await DB.prepare("INSERT INTO omr_shifts(exam_id,name,shift_date,sort_order) VALUES(?,?,?,?)").bind(num(r[1]), name, b.shift_date || null, num(b.sort_order)).run(); await c.audit(a.id, "shift.create", "shift", x.meta.last_row_id, { name }); return ok({ id: x.meta.last_row_id }, 201); }
+    if (!dateOk(b.shift_date)) return bad("Shift date must be YYYY-MM-DD"); if (!timeOk(b.start_time)) return bad("Start time must be HH:MM (24 hour)");
+    try { const x = await DB.prepare("INSERT INTO omr_shifts(exam_id,name,shift_date,start_time,sort_order) VALUES(?,?,?,?,?)").bind(num(r[1]), name, b.shift_date || null, b.start_time || null, num(b.sort_order)).run(); await c.audit(a.id, "shift.create", "shift", x.meta.last_row_id, { name }); return ok({ id: x.meta.last_row_id }, 201); }
     catch (e) { if (String(e.message).includes("UNIQUE")) return bad("A shift with this name already exists", 409); throw e; }
   }
   r = path.match(/^\/api\/admin\/omr\/shifts\/(\d+)$/);
   if (r) {
     const id = num(r[1]);
     if (m === "PUT") {
-      const b = await c.body() || {}, name = str(b.name, 80); if (!name) return bad("Shift name required"); if (!dateOk(b.shift_date)) return bad("Shift date must be YYYY-MM-DD");
-      try { await DB.prepare("UPDATE omr_shifts SET name=?,shift_date=?,sort_order=?,is_active=? WHERE id=?").bind(name, b.shift_date || null, num(b.sort_order), bool(b.is_active, 1), id).run(); } catch (e) { if (String(e.message).includes("UNIQUE")) return bad("A shift with this name already exists", 409); throw e; }
+      const b = await c.body() || {}, name = str(b.name, 80); if (!name) return bad("Shift name required"); if (!dateOk(b.shift_date)) return bad("Shift date must be YYYY-MM-DD"); if (!timeOk(b.start_time)) return bad("Start time must be HH:MM (24 hour)");
+      try { await DB.prepare("UPDATE omr_shifts SET name=?,shift_date=?,start_time=?,sort_order=?,is_active=? WHERE id=?").bind(name, b.shift_date || null, b.start_time === undefined ? (await DB.prepare("SELECT start_time FROM omr_shifts WHERE id=?").bind(id).first() || {}).start_time ?? null : b.start_time || null, num(b.sort_order), bool(b.is_active, 1), id).run(); } catch (e) { if (String(e.message).includes("UNIQUE")) return bad("A shift with this name already exists", 409); throw e; }
       await c.audit(a.id, "shift.update", "shift", id, { name }); return ok();
     }
     if (m === "DELETE") {
@@ -266,6 +269,39 @@ export async function adminRoutes(c) {
       await c.audit(a.id, "series.delete", "series", id, { submissions_deleted: n }); return ok({ submissions_deleted: n });
     }
   }
+
+  // Sets pack: one shift per call (name, date, start time, paper code and its 12 sets with symbols). Existing shifts/sets are kept.
+  r = path.match(/^\/api\/admin\/omr\/exams\/(\d+)\/import-pack$/);
+  if (r && m === "POST") {
+    const examId = num(r[1]); if (!(await c.getExam(examId))) return bad("Exam not found", 404);
+    const b = await c.body(3 * 1048576) || {}, sh = b.shift || {}, name = str(sh.name, 80), code = String(sh.code || "").trim().toUpperCase();
+    if (!name || !/^[A-Z0-9_-]{1,20}$/.test(code) || !Array.isArray(sh.sets) || !sh.sets.length || sh.sets.length > 40) return bad("shift needs name, code and sets (1-40)");
+    if (!dateOk(sh.date) || !timeOk(sh.start_time)) return bad("Invalid shift date/time");
+    let shiftId, created = 0, skipped = 0, newShift = false;
+    const ex = await DB.prepare("SELECT id,shift_date,start_time FROM omr_shifts WHERE exam_id=? AND name=?").bind(examId, name).first();
+    if (ex) { shiftId = ex.id; if ((!ex.shift_date && sh.date) || (!ex.start_time && sh.start_time)) await DB.prepare("UPDATE omr_shifts SET shift_date=COALESCE(shift_date,?),start_time=COALESCE(start_time,?) WHERE id=?").bind(sh.date || null, sh.start_time || null, shiftId).run(); }
+    else { const x = await DB.prepare("INSERT INTO omr_shifts(exam_id,name,shift_date,start_time,sort_order) VALUES(?,?,?,?,?)").bind(examId, name, sh.date || null, sh.start_time || null, num(sh.sort_order)).run(); shiftId = x.meta.last_row_id; newShift = true; }
+    const rows = (await DB.prepare("SELECT code,display_code,set_label,symbol,symbol_img FROM omr_series WHERE shift_id=?").bind(shiftId).all()).results;
+    const taken = new Set(rows.map((x) => x.code));
+    for (const st of sh.sets) {
+      const no = Number(st.set); if (!Number.isInteger(no) || no < 1 || no > 99) return bad("Each set needs a number 1-99");
+      const label = "Set " + no, sy = symOf({ symbol: st.symbol, symbol_img: st.symbol_img }); if (sy.error) return bad(`Set ${no}: ${sy.error}`);
+      if (rows.some((x) => (x.display_code || x.code) === code && (x.set_label === label || sameSym(x, sy.symbol ?? null, sy.img ?? null)))) { skipped++; continue; }
+      const key = uniqueKey(code, taken); taken.add(key);
+      await DB.prepare("INSERT INTO omr_series(exam_id,shift_id,code,display_code,symbol,symbol_img,set_label) VALUES(?,?,?,?,?,?,?)").bind(examId, shiftId, key, code, sy.symbol ?? null, sy.img ?? null, label).run(); created++;
+    }
+    await c.audit(a.id, "pack.import", "shift", shiftId, { name, code, created, skipped });
+    return ok({ shift_id: shiftId, new_shift: newShift, created, skipped });
+  }
+  // How well does the roll-number rule agree with the answer-based detection? (a data-driven check of the rule)
+  r = path.match(/^\/api\/admin\/omr\/exams\/(\d+)\/roll-rule-stats$/);
+  if (r && m === "GET") {
+    const rows = (await DB.prepare("SELECT v.roll_set_hint hint,se.set_label FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id JOIN omr_series se ON se.id=s.series_id WHERE s.exam_id=? AND s.is_valid=1 AND v.roll_set_hint IS NOT NULL LIMIT 5000").bind(num(r[1])).all()).results;
+    const agree = rows.filter((x) => Number((String(x.set_label || "").match(/\d+/) || [])[0]) === x.hint).length;
+    return ok({ compared: rows.length, agree, percent: rows.length ? Math.round((agree / rows.length) * 1000) / 10 : null, note: "Compares the set suggested by the roll-number rule with the set the student's answers matched (or the student chose)." });
+  }
+
+  if (path === P + "/preset/rssb" && m === "GET") return ok({ preset: RSSB_PRESET });
 
   // ---------- SUBJECTS / TOPICS ----------
   r = path.match(/^\/api\/admin\/omr\/exams\/(\d+)\/subjects$/);

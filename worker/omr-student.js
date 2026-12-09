@@ -2,8 +2,15 @@
 import { scoreSubmission, finalize, normalizedFrom, validAnswer } from "./omr-score.js";
 import { readUpload, now, num, isLink, normalizeLink } from "./omr.js";
 import { portalCaptcha, portalVerify } from "./omr-portal.js";
-import { detectSets, pickBest, refreshKeyString } from "./omr-keys.js";
+import { detectSets, pickBest, setNoOf } from "./omr-keys.js";
 
+const SHIFT_ORDER = "COALESCE(shift_date,''),COALESCE(start_time,''),sort_order,id";
+// pick the shift whose date (and start time, if known) matches what the admit card says
+function matchShift(shifts, date, time) {
+  const same = shifts.filter((x) => x.shift_date === date); if (!same.length) return null;
+  if (time) { const mins = (t) => { const [h, m] = String(t).split(":").map(Number); return h * 60 + m; }; const withT = same.filter((x) => x.start_time); if (withT.length) { const best = withT.map((x) => ({ x, d: Math.abs(mins(x.start_time) - mins(time)) })).sort((a, b) => a.d - b.d)[0]; return best.d <= 90 ? best.x.id : null; } }
+  return same.length === 1 ? same[0].id : null;
+}
 const negExpr = (e) => (e.negative_den === 1 ? String(e.negative_num) : `${e.negative_num}/${e.negative_den}`);
 const maskName = (n) => { const p = String(n || "Student").trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0].toUpperCase()}.` : p[0]; };
 const dobOk = (s) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const d = new Date(s + "T00:00:00Z"); if (Number.isNaN(+d) || d.toISOString().slice(0, 10) !== s) return false; const y = d.getUTCFullYear(); return y >= 1940 && y <= new Date().getUTCFullYear() - 14; };
@@ -45,7 +52,7 @@ export async function studentRoutes(c) {
   const getSt = (examId) => DB.prepare("SELECT * FROM omr_exam_settings WHERE exam_id=?").bind(examId).first();
   const modeOf = (e, st) => (st && st.verify_portal ? "portal" : st && st.verify_official ? "official" : e.verification_mode);
   const newSession = async (userId) => { const token = c.h.randomHex(32); await DB.prepare("INSERT INTO admin_sessions(id,user_id,token_hash,expires_at) VALUES(?,?,?,?)").bind(c.h.randomHex(16), userId, await c.h.sha256(token), new Date(Date.now() + 90 * 864e5).toISOString()).run(); return token; };
-  const verInfo = (v) => (v ? { id: v.id, status: v.status, note: v.review_note, has_proof: !!v.proof_key, name: v.name, app_last4: v.app_last4, roll_last4: v.roll_last4, father_name: v.father_name, gender: v.gender, category: v.category, exam_title: v.exam_title, method: v.method } : null);
+  const verInfo = (v) => (v ? { shift_id: v.shift_id, shift_confirmed: !!v.shift_confirmed, from_admit_card: !!v.admit_date, admit_date: v.admit_date, admit_time: v.admit_time, roll_hint: v.roll_set_hint, id: v.id, status: v.status, note: v.review_note, has_proof: !!v.proof_key, name: v.name, app_last4: v.app_last4, roll_last4: v.roll_last4, father_name: v.father_name, gender: v.gender, category: v.category, exam_title: v.exam_title, method: v.method } : null);
   const verifyInfo = (e, st) => { const mode = modeOf(e, st); return { mode, official_url: mode === "official" ? st.official_url : null, api: mode === "official" && !!st.verify_api_url, proof_required: mode === "official" && !st.verify_api_url, captcha: mode === "portal" && !!st.portal_captcha_url, portal_note: mode === "portal" ? "I allow this website to open my admit card on the official portal and keep it with my answers." : null }; };
   let r;
 
@@ -61,7 +68,7 @@ export async function studentRoutes(c) {
   r = path.match(/^\/api\/omr\/exams\/(\d+)$/);
   if (r && m === "GET") {
     const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
-    const shifts = (await DB.prepare("SELECT id,name,shift_date FROM omr_shifts WHERE exam_id=? AND is_active=1 ORDER BY sort_order,id").bind(e.id).all()).results;
+    const shifts = (await DB.prepare("SELECT id,name,shift_date,start_time FROM omr_shifts WHERE exam_id=? AND is_active=1 ORDER BY " + SHIFT_ORDER).bind(e.id).all()).results;
     const v = await myVer(e.id), s2 = await mySub(e.id), d = u ? await DB.prepare("SELECT series_id,paper_confirmed_at FROM omr_drafts WHERE exam_id=? AND user_id=?").bind(e.id, u.id).first() : null;
     const st = await getSt(e.id);
     return ok({ signed_in: !!u, verify: verifyInfo(e, st), files_enabled: !!env.FILES, exam: publicExam(e), shifts, verification: verInfo(v), submission_id: s2 ? s2.id : null, attempts: s2 ? { used: s2.attempts_used, max: e.max_submissions } : null, draft: d ? { series_id: d.series_id, confirmed: !!d.paper_confirmed_at } : null });
@@ -73,7 +80,7 @@ export async function studentRoutes(c) {
     const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
     const sheets = (await DB.prepare("SELECT COUNT(*) n FROM omr_submissions WHERE exam_id=? AND is_valid=1").bind(e.id).first()).n;
     const signed = (await DB.prepare("SELECT COUNT(*) n FROM omr_verifications WHERE exam_id=? AND status='approved'").bind(e.id).first()).n;
-    const shifts = (await DB.prepare("SELECT h.id,h.name,h.shift_date,COUNT(s.id) n,SUM(CASE WHEN UPPER(v.gender)='MALE' THEN 1 ELSE 0 END) male,SUM(CASE WHEN UPPER(v.gender)='FEMALE' THEN 1 ELSE 0 END) female FROM omr_shifts h LEFT JOIN omr_submissions s ON s.shift_id=h.id AND s.is_valid=1 LEFT JOIN omr_verifications v ON v.id=s.verification_id WHERE h.exam_id=? AND h.is_active=1 GROUP BY h.id ORDER BY h.sort_order,h.id").bind(e.id).all()).results;
+    const shifts = (await DB.prepare("SELECT h.id,h.name,h.shift_date,COUNT(s.id) n,SUM(CASE WHEN UPPER(v.gender)='MALE' THEN 1 ELSE 0 END) male,SUM(CASE WHEN UPPER(v.gender)='FEMALE' THEN 1 ELSE 0 END) female FROM omr_shifts h LEFT JOIN omr_submissions s ON s.shift_id=h.id AND s.is_valid=1 LEFT JOIN omr_verifications v ON v.id=s.verification_id WHERE h.exam_id=? AND h.is_active=1 GROUP BY h.id ORDER BY COALESCE(h.shift_date,''),COALESCE(h.start_time,''),h.sort_order,h.id").bind(e.id).all()).results;
     const cats = (await DB.prepare("SELECT UPPER(v.category) name,COUNT(*) n FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id WHERE s.exam_id=? AND s.is_valid=1 AND v.category IS NOT NULL AND v.category!='' GROUP BY UPPER(v.category) ORDER BY n DESC").bind(e.id).all()).results;
     const g = await DB.prepare("SELECT SUM(CASE WHEN UPPER(v.gender)='MALE' THEN 1 ELSE 0 END) male,SUM(CASE WHEN UPPER(v.gender)='FEMALE' THEN 1 ELSE 0 END) female FROM omr_submissions s JOIN omr_verifications v ON v.id=s.verification_id WHERE s.exam_id=? AND s.is_valid=1").bind(e.id).first();
     return new Response(JSON.stringify({ ok: true, updated_at: now(), sheets, signed_in: signed, shifts, categories: cats.map((x) => ({ ...x, pct: sheets ? Math.round((x.n / sheets) * 100) : 0 })), gender: { male: g.male || 0, female: g.female || 0 } }), { headers: c.hdr({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300" }) });
@@ -109,6 +116,7 @@ export async function studentRoutes(c) {
       if (u && u.id !== ex.user_id) { await c.audit(u.id, "duplicate_attempt", "verification", e.id, { stage: "verify", user: u.id, last4: app.slice(-4) }); return bad("This application number is already registered for this exam by another account.", 409); }
       return ok({ returning: true, token: u ? null : await newSession(ex.user_id), verification: verInfo(ex) });
     }
+    if (b.returning === true) return bad("No saved account was found for these details. Choose “New here” to verify with your admit card.", 404);
     if (e.status !== "open") return bad("This exam is not open for new registrations", 409);
     const userId = u ? u.id : "omr_" + ah.slice(0, 24);
     if (u) {
@@ -140,10 +148,13 @@ export async function studentRoutes(c) {
     if (!shown || shown.length < 2 || shown.length > 80) return bad("Enter your name (2-80 characters)");
     const rollVal = roll || (det.roll_no ? cleanId(det.roll_no, 3, 30) : null);
     const rh = rollVal ? await c.hash("roll", e.id, rollVal) : null;
+    let shiftId = null, hint = null;
+    if (det.exam_date) shiftId = matchShift((await DB.prepare("SELECT id,shift_date,start_time FROM omr_shifts WHERE exam_id=? AND is_active=1").bind(e.id).all()).results, det.exam_date, det.exam_time);
+    if (rollVal && st && st.roll_sets && st.roll_base !== null && st.roll_base !== undefined && /^\d+$/.test(rollVal)) hint = ((((Number(rollVal) - st.roll_base) % st.roll_sets) + st.roll_sets) % st.roll_sets) + 1;
     if (!u) await DB.prepare("INSERT OR IGNORE INTO users(id,name,email,phone,password_hash,role) VALUES(?,?,NULL,NULL,?,'student')").bind(userId, shown, "!" + c.h.randomHex(24)).run();
     try {
-      const ins = await DB.prepare("INSERT INTO omr_verifications(exam_id,user_id,app_hash,app_last4,dob_hash,roll_hash,name,proof_key,method,status,review_note,reviewed_at,father_name,gender,category,exam_title,roll_last4) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(e.id, userId, ah, app.slice(-4), dh, rh, shown, proof, method, status, note, status === "approved" ? now() : null, det.father_name || null, det.gender || null, det.category || null, det.exam_title || null, rollVal ? rollVal.slice(-4) : null).run();
+      const ins = await DB.prepare("INSERT INTO omr_verifications(exam_id,user_id,app_hash,app_last4,dob_hash,roll_hash,name,proof_key,method,status,review_note,reviewed_at,father_name,gender,category,exam_title,roll_last4,shift_id,admit_date,admit_time,roll_set_hint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(e.id, userId, ah, app.slice(-4), dh, rh, shown, proof, method, status, note, status === "approved" ? now() : null, det.father_name || null, det.gender || null, det.category || null, det.exam_title || null, rollVal ? rollVal.slice(-4) : null, shiftId, det.exam_date || null, det.exam_time || null, hint).run();
       return ok({ verification: { id: ins.meta.last_row_id, status }, token: u ? null : await newSession(userId), card: { name: shown, father_name: det.father_name || null, gender: det.gender || null, category: det.category || null, exam_title: det.exam_title || null, roll_no: det.roll_no || null } }, 201);
     } catch (err) {
       if (String(err.message || err).includes("UNIQUE")) {
@@ -191,7 +202,7 @@ export async function studentRoutes(c) {
     const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
     if (!(await approved(e.id))) return bad("Your identity verification is not approved yet", 403);
     const sh = await DB.prepare("SELECT id,name FROM omr_shifts WHERE id=? AND exam_id=? AND is_active=1").bind(num(r[2]), e.id).first(); if (!sh) return bad("Shift not found", 404);
-    const series = (await DB.prepare("SELECT id,COALESCE(display_code,code) AS code,symbol,symbol_img,set_label,(preview_key IS NOT NULL) has_preview,(paper_pdf_key IS NOT NULL) has_pdf,preview_key,paper_pdf_key FROM omr_series WHERE shift_id=? AND exam_id=? AND is_active=1 ORDER BY code").bind(sh.id, e.id).all()).results.map(({ preview_key, paper_pdf_key, ...x }) => ({ ...x, has_preview: !!x.has_preview, has_pdf: !!x.has_pdf, preview_url: isLink(preview_key) ? preview_key : null, paper_url: isLink(paper_pdf_key) ? paper_pdf_key : null }));
+    const series = (await DB.prepare("SELECT id,COALESCE(display_code,code) AS code,symbol,symbol_img,set_label,(preview_key IS NOT NULL) has_preview,(paper_pdf_key IS NOT NULL) has_pdf,preview_key,paper_pdf_key FROM omr_series WHERE shift_id=? AND exam_id=? AND is_active=1 ORDER BY code").bind(sh.id, e.id).all()).results.map(({ preview_key, paper_pdf_key, ...x }) => ({ ...x, set_no: setNoOf(x.set_label), has_preview: !!x.has_preview, has_pdf: !!x.has_pdf, preview_url: isLink(preview_key) ? preview_key : null, paper_url: isLink(paper_pdf_key) ? paper_pdf_key : null })).sort((a, b) => (a.set_no ?? 999) - (b.set_no ?? 999) || String(a.code).localeCompare(String(b.code)));
     return ok({ shift: sh, series });
   }
   r = path.match(/^\/api\/omr\/(preview|paper)\/(\d+)$/);
@@ -255,6 +266,24 @@ export async function studentRoutes(c) {
     return { answers: out };
   }
 
+  // ---- the student confirms the shift BEFORE entering answers (set detection then only looks inside that shift) ----
+  r = path.match(/^\/api\/omr\/exams\/(\d+)\/confirm-shift$/);
+  if (r && m === "POST") {
+    const e = await c.getExam(num(r[1])); if (!e || !["open", "closed"].includes(e.status)) return bad("Exam not found", 404);
+    const v = await approved(e.id); if (!v) return bad("Your identity verification is not approved yet", 403);
+    const b = await c.body() || {}, sh = await DB.prepare("SELECT id FROM omr_shifts WHERE id=? AND exam_id=? AND is_active=1").bind(num(b.shift_id), e.id).first(); if (!sh) return bad("Shift not found", 404);
+    await DB.batch([DB.prepare("UPDATE omr_verifications SET shift_id=?,shift_confirmed=1 WHERE id=?").bind(sh.id, v.id), DB.prepare("UPDATE omr_drafts SET series_id=NULL,paper_confirmed_at=NULL WHERE exam_id=? AND user_id=? AND series_id IS NOT NULL AND series_id NOT IN (SELECT id FROM omr_series WHERE shift_id=?)").bind(e.id, u.id, sh.id)]);
+    return ok({ shift_id: sh.id });
+  }
+  // paper codes per shift (so a student can type the code printed on the booklet and land on the right shift)
+  r = path.match(/^\/api\/omr\/exams\/(\d+)\/codes$/);
+  if (r && m === "GET") {
+    const e = await c.getExam(num(r[1])); if (!e) return bad("Exam not found", 404);
+    if (!(await approved(e.id))) return bad("Your identity verification is not approved yet", 403);
+    const rows = (await DB.prepare("SELECT DISTINCT s.shift_id,COALESCE(s.display_code,s.code) AS code FROM omr_series s JOIN omr_shifts h ON h.id=s.shift_id WHERE s.exam_id=? AND s.is_active=1 AND h.is_active=1").bind(e.id).all()).results;
+    return ok({ codes: rows });
+  }
+
   r = path.match(/^\/api\/omr\/exams\/(\d+)\/draft$/);
   if (r && m === "PUT") {
     const e = await c.getExam(num(r[1])); if (!e || e.status !== "open") return bad("This exam is not open", 409);
@@ -293,7 +322,7 @@ export async function studentRoutes(c) {
     if (b.series_id && d && d.series_id && d.paper_confirmed_at && num(b.series_id) !== d.series_id) return bad("Paper series does not match your confirmed paper", 409);
     if (serId && prior && serId !== prior.series_id) return bad("To change your set use “Not your set? Choose your own”.", 409);
     if (!serId) {
-      const cands = await detectSets(DB, e.id, cl0.answers, e.total_questions), pk = pickBest(cands, Object.keys(cl0.answers).length);
+      const cands = await detectSets(DB, e.id, cl0.answers, e.total_questions, v.shift_confirmed ? v.shift_id : null, v.roll_set_hint), pk = pickBest(cands, Object.keys(cl0.answers).length);
       if (!pk) return bad("The answer keys are not ready yet, so your set cannot be detected. Please try again later.", 409);
       serId = pk.best.series_id; detection = { confident: pk.confident, margin: pk.margin, matches: pk.best.matches };
     }
@@ -420,7 +449,7 @@ export async function studentRoutes(c) {
       if (v && v.gender) ranks.gender = { name: v.gender, ...(await rkv(["gender"], [v.gender])) };
       if (v && v.category && v.gender) ranks.category_gender = await rkv(["category", "gender"], [v.category, v.gender]);
     }
-    const shiftRows = (await DB.prepare("SELECT id,shift_date FROM omr_shifts WHERE exam_id=? AND is_active=1 ORDER BY sort_order,id").bind(e.id).all()).results;
+    const shiftRows = (await DB.prepare("SELECT id,shift_date FROM omr_shifts WHERE exam_id=? AND is_active=1 ORDER BY " + SHIFT_ORDER).bind(e.id).all()).results;
     const shiftNo = shiftRows.findIndex((x) => x.id === s.shift_id) + 1, saves = (await DB.prepare("SELECT attempt_no,submitted_at,answered,changed FROM omr_attempts WHERE submission_id=? ORDER BY attempt_no").bind(s.id).all()).results;
     const negEach = e.negative_num / e.negative_den;
     return ok({

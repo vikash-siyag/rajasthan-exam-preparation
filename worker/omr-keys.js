@@ -6,8 +6,9 @@ export async function refreshKeyString(DB, seriesId) {
 
 // Which paper (shift + series) does this OMR answer list belong to? Every set of the same paper has the same questions in a different
 // order, so only the student's own set gives a high number of correct answers. Returns candidates sorted best-first.
-export async function detectSets(DB, examId, answers, total) {
-  const rows = (await DB.prepare("SELECT s.id,s.shift_id,COALESCE(s.display_code,s.code) AS code,s.symbol,s.symbol_img,s.set_label,s.key_string,h.name shift_name FROM omr_series s JOIN omr_shifts h ON h.id=s.shift_id WHERE s.exam_id=? AND s.is_active=1 AND h.is_active=1 AND s.key_string IS NOT NULL").bind(examId).all()).results;
+export const setNoOf = (label) => { const m = String(label || "").match(/\d+/); return m ? Number(m[0]) : null; };
+export async function detectSets(DB, examId, answers, total, shiftId = null, hintSet = null) {
+  const rows = (await DB.prepare("SELECT s.id,s.shift_id,COALESCE(s.display_code,s.code) AS code,s.symbol,s.symbol_img,s.set_label,s.key_string,h.name shift_name FROM omr_series s JOIN omr_shifts h ON h.id=s.shift_id WHERE s.exam_id=? AND s.is_active=1 AND h.is_active=1 AND s.key_string IS NOT NULL" + (shiftId ? " AND s.shift_id=?" : "")).bind(...(shiftId ? [examId, shiftId] : [examId])).all()).results;
   const out = [];
   for (const r of rows) {
     let key; try { key = JSON.parse(r.key_string); } catch { continue; }
@@ -21,6 +22,11 @@ export async function detectSets(DB, examId, answers, total) {
     out.push({ series_id: r.id, shift_id: r.shift_id, shift_name: r.shift_name, code: r.code, symbol: r.symbol, symbol_img: r.symbol_img, set_label: r.set_label, matches: match, wrong });
   }
   out.sort((a, b) => b.matches - a.matches || a.wrong - b.wrong);
+  // roll-number hint only breaks near-ties (never overrides clear evidence)
+  if (hintSet && out.length > 1 && setNoOf(out[0].set_label) !== hintSet) {
+    const i = out.findIndex((c) => setNoOf(c.set_label) === hintSet && c.matches >= out[0].matches - 2);
+    if (i > 0) out.unshift(out.splice(i, 1)[0]);
+  }
   return out;
 }
 // Confident only when the best set clearly beats the runner-up and a believable share of answers match.
