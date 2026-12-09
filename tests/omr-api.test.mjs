@@ -716,3 +716,87 @@ test("portal: DD-Mon-YYYY date format, trial shows the raw reply, 'HTTP 200' alo
     assert.equal((await call("POST", `/api/admin/omr/exams/${id}/portal-trial`, { application_no: "x", dob: "2002-01-19" }, S1)).status, 401);
   } finally { globalThis.fetch = real; }
 });
+
+// ======================= phase 5: real RSSB reply parsing, shift from admit card, shift-first, sets pack, roll rule =======================
+import { RSSB_PRESET } from "../worker/omr-presets.js";
+const ADMIT_HTML = `<html><body><h3>Admit card</h3><table><tr><td>प्रोविजनल ई-प्रवेश पत्र &nbsp; राजस्थान कर्मचारी चयन बोर्ड, जयपुर</td></tr><tr><td>रोल नंबर:&nbsp; &nbsp; <b>1368024</b></td><td>आवेदन आई.डी :&nbsp; &nbsp;&nbsp; 202653208551</td></tr>
+<tr><td>लिंग &nbsp;<b>MALE</b></td><td>जन्मतिथि &nbsp;19-Jan-2002</td></tr><tr><td>परीक्षा का नाम : समान पात्रता परीक्षा (सीनियर सैकण्डरी स्तर)-2026</td></tr>
+<tr><td>परीक्षार्थी का नाम &nbsp;<b>RAM PRAKASH</b>&nbsp;</td><td>पिता/पति का नाम <b>OM PRAKASH</b></td></tr><tr><td>श्रेणी&nbsp;एवं क्षैतिज&nbsp;श्रेणी&nbsp; &nbsp; OBC</td><td>स्थायी पता &nbsp;SIYAGO KA BASS BUDKIYA District-JODHPUR</td></tr>
+<tr><td>परीक्षा कार्यक्रम और परीक्षा केन्द्र</td></tr><tr><td>दिनांक 01-12-2026</td><td>समय 10:00 AM</td></tr></table></body></html>`;
+
+test("the RSSB preset reads name, father, roll, gender, category, exam, date and time from the real admit-card text", async () => {
+  TEST_IP = "6.6.6.1";
+  assert.equal((await A("GET", "/preset/rssb")).body.preset.settings.portal_dob_format, "DD-Mon-YYYY");
+  const id = (await A("POST", "/exams", { name: "Preset exam", total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", ...RSSB_PRESET, settings: { ...RSSB_PRESET.settings, roll_sets: 12, roll_base: 1368016 } })).body.id; db.raw.prepare("UPDATE omr_exams SET status='open' WHERE id=?").run(id);
+  const mo = (await A("POST", `/exams/${id}/shifts`, { name: "Evening", shift_date: "2026-12-01", start_time: "15:00" })).body.id, mm = (await A("POST", `/exams/${id}/shifts`, { name: "Morning", shift_date: "2026-12-01", start_time: "10:00" })).body.id;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => { const u = String(url); if (!u.startsWith("https://recruitment.rajasthan.gov.in")) return real(url, init);
+    if (u.endsWith("/captchaservlet")) return new Response(Buffer.from("89504e470d0a1a0a00", "hex"), { headers: { "content-type": "image/png" } });
+    if (init.method === "GET") return new Response("<html><input type=hidden name=csrf value=z>Get Admit Card Invalid Captcha</html>", { headers: [["content-type", "text/html"], ["set-cookie", "AlteonP=1; Path=/"]] });
+    const f = new URLSearchParams(init.body); const good = f.get("txtCaptcha") === "665366" && f.get("userDOB") === "19-Jan-2002" && f.get("applicationNo") === "202653208551" && f.get("rect_id") === "4537";
+    return new Response(good ? ADMIT_HTML : "<html>Get Admit Card <span>Invalid Captcha</span></html>", { headers: { "content-type": "text/html; charset=UTF-8" } }); };
+  try {
+    const cap = (await pub("POST", `/exams/${id}/captcha`, {})).body;
+    const bad = await pub("POST", `/exams/${id}/verify`, { application_no: "202653208551", dob: "2002-01-19", consent: true, captcha_id: cap.captcha_id, captcha_text: "000000" }); assert.equal(bad.status, 422); // the form page again => refused
+    const cap2 = (await pub("POST", `/exams/${id}/captcha`, {})).body;
+    const ok = await pub("POST", `/exams/${id}/verify`, { application_no: "202653208551", dob: "2002-01-19", consent: true, captcha_id: cap2.captcha_id, captcha_text: "665366" }); assert.equal(ok.status, 201);
+    assert.deepEqual([ok.body.card.name, ok.body.card.father_name, ok.body.card.gender, ok.body.card.category, ok.body.card.roll_no], ["RAM PRAKASH", "OM PRAKASH", "MALE", "OBC", "1368024"]);
+    const row = db.raw.prepare("SELECT * FROM omr_verifications WHERE exam_id=?").get(id);
+    assert.equal(row.exam_title, "समान पात्रता परीक्षा (सीनियर सैकण्डरी स्तर)-2026"); assert.deepEqual([row.admit_date, row.admit_time, row.roll_set_hint, row.shift_confirmed], ["2026-12-01", "10:00", 9, 0]);
+    assert.equal(row.shift_id, mm); // 01-12-2026 10:00 => the morning shift, not the evening one
+    const d = (await pub("GET", `/exams/${id}`, undefined, ok.body.token)).body;
+    assert.deepEqual(d.shifts.map((x) => x.name), ["Morning", "Evening"]); // ordered by date + time, not by creation
+    assert.deepEqual([d.verification.shift_id, d.verification.shift_confirmed, d.verification.from_admit_card, d.verification.roll_hint], [mm, false, true, 9]);
+    const dtrial = (await A("GET", `/exams/${id}`)).body.shifts.map((x) => x.name); assert.deepEqual(dtrial, ["Morning", "Evening"]);
+    // trial text preview is clean plain text
+    const cap3 = (await pub("POST", `/exams/${id}/captcha`, {})).body;
+    const tr = await A("POST", `/exams/${id}/portal-trial`, { application_no: "202653208551", dob: "2002-01-19", captcha_id: cap3.captcha_id, captcha_text: "665366" });
+    assert.equal(tr.body.accepted, true); assert.ok(!tr.body.text_preview.includes("&nbsp;")); assert.match(tr.body.text_preview, /परीक्षार्थी का नाम RAM PRAKASH पिता\/पति का नाम OM PRAKASH/); assert.equal(tr.body.details.exam_date, "2026-12-01");
+  } finally { globalThis.fetch = real; }
+});
+
+test("shift first: confirmed shift limits set detection; codes endpoint; sets ordered by number", async () => {
+  TEST_IP = "6.6.6.2";
+  const id = (await A("POST", "/exams", { name: "ShiftFirst", total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", has_option_e: true, verification_mode: "auto", max_set_changes: 2 })).body.id;
+  const shB = (await A("POST", `/exams/${id}/shifts`, { name: "Second", shift_date: "2026-12-01", start_time: "15:00" })).body.id, shA = (await A("POST", `/exams/${id}/shifts`, { name: "First", shift_date: "2026-12-01", start_time: "10:00" })).body.id;
+  assert.equal((await A("POST", `/exams/${id}/shifts`, { name: "Bad", start_time: "25:99" })).status, 400);
+  const mkSet = async (sh, code, label, keys) => { const se = (await A("POST", `/shifts/${sh}/series`, { code, symbol: label, set_label: label })).body.id; assert.equal((await A("POST", `/series/${se}/import`, { format: "csv", data: csv(code, keys, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), commit: true })).status, 200); return se; };
+  const sA = await mkSet(shA, "D347", "Set 2", KEY1), sA1 = await mkSet(shA, "D347", "Set 10", KEY2), sB = await mkSet(shB, "601P", "Set 1", KEY1); // shift B holds the SAME key as shift A's first set
+  assert.equal((await A("PUT", `/exams/${id}/status`, { status: "open" })).status, 200);
+  const tok = (await pub("POST", `/exams/${id}/verify`, vbody(9500))).body.token;
+  assert.equal((await pub("POST", `/exams/${id}/confirm-shift`, { shift_id: 99999 }, tok)).status, 404);
+  assert.equal((await pub("POST", `/exams/${id}/confirm-shift`, { shift_id: shB }, tok)).status, 200); // student says: second shift
+  const cs = (await pub("GET", `/exams/${id}/codes`, undefined, tok)).body.codes; assert.deepEqual(cs.map((x) => x.code).sort(), ["601P", "D347"]);
+  const r = await pub("POST", `/exams/${id}/submit`, { answers: answersOf(KEY1), confirmed: true, idempotency_key: "sf1-" + "a".repeat(20) }, tok);
+  assert.equal(r.body.submission.series_id, sB); // would have been shift A's set otherwise (identical key, earlier id)
+  const sl = (await pub("GET", `/exams/${id}/shifts/${shA}/series`, undefined, tok)).body.series; assert.deepEqual(sl.map((x) => x.set_label), ["Set 2", "Set 10"]); // numeric, not alphabetical
+  // changing the shift later is still possible through the set chooser
+  assert.equal((await pub("POST", `/exams/${id}/change-set`, { series_id: sA }, tok)).status, 200);
+});
+
+test("sets pack: one shift per call, idempotent, validated; roll-number rule hint + stats", async () => {
+  TEST_IP = "6.6.6.3";
+  const id = (await A("POST", "/exams", { name: "Pack", total_questions: 10, max_marks: 20, correct_marks: 2, negative: "1/3", verification_mode: "auto", settings: { roll_sets: 12, roll_base: 1368016 } })).body.id;
+  const svg = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>').toString("base64");
+  const shift = { name: "Shift 1", date: "2026-12-01", start_time: "10:00", code: "D347", sets: Array.from({ length: 12 }, (_, i) => ({ set: i + 1, symbol: i % 2 ? "▲" : "", symbol_img: i % 2 ? null : svg })) };
+  const r1 = await A("POST", `/exams/${id}/import-pack`, { shift }); assert.equal(r1.status, 200); assert.deepEqual([r1.body.new_shift, r1.body.created, r1.body.skipped], [true, 12, 0]);
+  const r2 = await A("POST", `/exams/${id}/import-pack`, { shift }); assert.deepEqual([r2.body.new_shift, r2.body.created, r2.body.skipped], [false, 0, 12]); // idempotent
+  assert.equal((await A("POST", `/exams/${id}/import-pack`, { shift: { ...shift, code: "bad code" } })).status, 400);
+  assert.equal((await A("POST", `/exams/${id}/import-pack`, { shift: { ...shift, name: "S2", sets: [{ set: 1, symbol_img: "data:text/html;base64,AAA" }] } })).status, 400);
+  const sets = (await A("GET", `/exams/${id}`)).body.shifts[0].series; assert.equal(sets.length, 12); assert.ok(sets.every((x) => x.code === "D347")); assert.equal(sets[0].start_time === undefined, true);
+  assert.equal((await A("GET", `/exams/${id}`)).body.shifts[0].start_time, "10:00");
+  // roll rule: roll 1368024 with base 1368016 => set 9; check settings round-trip + stats endpoint
+  assert.equal((await A("GET", `/exams/${id}`)).body.settings.roll_base, 1368016);
+  assert.equal((await A("PUT", `/exams/${id}`, { settings: { roll_sets: 1 } })).status, 400);
+  const st = (await A("GET", `/exams/${id}/roll-rule-stats`)).body; assert.deepEqual([st.compared, st.agree, st.percent], [0, 0, null]);
+});
+
+test("'Already a user' sign-in never creates an account and never needs a captcha", async () => {
+  TEST_IP = "6.6.6.4";
+  const { id } = await openExam("ReturnOnly", { max_submissions: 3 });
+  assert.equal((await pub("POST", `/exams/${id}/verify`, { application_no: "RET-0001", dob: "1999-03-04", returning: true })).status, 404); // unknown student
+  assert.equal(db.raw.prepare("SELECT COUNT(*) c FROM omr_verifications WHERE exam_id=?").get(id).c, 0);
+  assert.equal((await pub("POST", `/exams/${id}/verify`, vbody(9600, { application_no: "RET-0001", name: "Returning One" }))).status, 201);
+  const back = await pub("POST", `/exams/${id}/verify`, { application_no: "RET-0001", dob: "1999-03-04", returning: true }); assert.equal(back.status, 200); assert.equal(back.body.returning, true); assert.ok(back.body.token);
+  assert.equal((await pub("POST", `/exams/${id}/verify`, { application_no: "RET-0001", dob: "1999-03-05", returning: true })).status, 403); // wrong DOB
+});
